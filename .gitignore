@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.egg-info/
+build/
+results/
+*.h5
+dmrg_suite/_build_info.json
+.pytest_cache/
+/.wt/

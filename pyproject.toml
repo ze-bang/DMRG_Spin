@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dmrg-spin"
+version = "1.1.0"
+description = "DMRG for quantum spin lattice models over TeNPy, block2 and ITensorMPS: finite and infinite MPS, time evolution, finite temperature and dynamics, one checked model format, provenance"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Zhengbang Zhou" }]
+requires-python = ">=3.11"
+dependencies = ["numpy", "scipy", "h5py", "threadpoolctl"]
+keywords = ["DMRG", "tensor networks", "matrix product states", "quantum magnetism", "spin systems"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+[project.optional-dependencies]
+tenpy = ["physics-tenpy==1.1.1"]
+block2 = ["block2==0.5.4"]
+# Reader of the spin_model/1 model file (dmrg_suite.spinmodel; ED of mixed-spin models), pinned to a commit (an
+# archive URL, so no git is needed to install it).
+models = ["spin_model @ https://github.com/ze-bang/spin_model/archive/31e2dddc8a50436ae7ae5eaec6d481b1dbd147e6.tar.gz"]
+test = ["pytest"]
+
+[project.urls]
+Repository = "https://github.com/ze-bang/DMRG_Spin"
+
+[project.scripts]
+dmrg = "dmrg_suite.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dmrg_suite*"]
+
+[tool.setuptools.package-data]
+dmrg_suite = ["_build_info.json"]
+"dmrg_suite.backends" = ["itensors/*.toml", "itensors/*.jl", "itensors/src/*.jl"]
+
+[tool.pytest.ini_options]
+markers = ["tier0: unit and spec tests", "tier1: exact results", "slow: minutes on 8 threads",
+           "itensors: the ITensorMPS (Julia) backend", "julia: needs Julia", "gpu: needs an NVIDIA GPU"]
+filterwarnings = ["ignore::UserWarning"]

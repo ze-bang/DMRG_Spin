@@ -1,0 +1,79 @@
+name: CI
+
+# Tier 0 (without the slow rows) and every example, on a fresh install from this tree. Two more jobs install one
+# engine each and check that the rows needing the other are skipped, not failed. Runs on pushes to main, on pull
+# requests and by hand; a newer run of the same ref cancels an older one.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tier 0 + examples (TeNPy, block2 and the optional packages, Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # The `models` extra installs spin_model at the pinned commit, so the model-file tests run here.
+      - name: Install
+        run: python -m pip install ".[tenpy,block2,models,test]"
+      # Packages in vendor/<name> (the correction-vector engine vendor/ddmrg_ft; a development tree may carry more):
+      # installed here so that their tests run instead of skipping.
+      - name: Install the vendored packages
+        if: hashFiles('vendor/*/pyproject.toml') != ''
+        run: |
+          for d in vendor/*/; do
+            if [ -f "${d}pyproject.toml" ]; then python -m pip install --no-deps -e "$d"; fi
+          done
+      - name: Tier 0
+        run: python -m pytest -q -rs -m "tier0 and not slow" -p no:cacheprovider --junitxml=tier0.xml tests
+      - name: Examples
+        run: python examples/run_all.py --threads 1
+      - name: Command line
+        run: |
+          dmrg --help
+          dmrg run --help
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: tier0-report
+          path: tier0.xml
+
+  one-engine:
+    name: One engine (${{ matrix.extra }}, Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { extra: tenpy, python: "3.11" }
+          - { extra: block2, python: "3.12" }
+    env:
+      OMP_NUM_THREADS: "2"
+      DMRG_SUITE_WITHOUT_VENDORED: "1"     # no optional or vendored packages here: their tests must skip
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install ".[${{ matrix.extra }},test]"
+      - name: Tier 0
+        run: python -m pytest -q -rs -m "tier0 and not slow" -p no:cacheprovider tests
+      - name: Examples
+        run: python examples/run_all.py --threads 1

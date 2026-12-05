@@ -1,0 +1,29 @@
+DDMRG_FT_Spin, vendored into dmrg_suite for its correction-vector verbs (dmrg_suite/ddmrg.py).
+commit: 49d795c (https://github.com/ze-bang/DDMRG_FT_Spin); results record it as "0a64713+dmrg_suite-lanczos-fix",
+the same code under its development commit.
+Source: DDMRG_FT_Spin at the commit above: the package ddmrg_ft/, its tests (135), docs/THEORY.md, README.md,
+pyproject.toml and four benchmark scripts (benchmarks/benchmark_*.py; figures and the HTML report are left out).
+License: MIT (pyproject.toml).
+
+Why vendored: the suite's frequency-domain dynamics (purification + correction vector / Jeckelmann functional in
+Liouville space, the QFI) run on this frozen engine, used only for the correction vector. Time evolution,
+purification by TEBD/TDVP and time-domain spectra are native to the suite on TeNPy (dmrg_suite/evolve.py, thermal.py,
+dynamics.py). The engine stays frozen at the commit above; the copy here differs from it only by the two fixes below.
+Install it next to dmrg_suite with `pip install ./vendor/ddmrg_ft`.
+
+Changes against the source (each one marked "dmrg_suite fix" in the code):
+1. ddmrg_ft/algorithms/krylov.py, lanczos_ground_state: a Lanczos breakdown (b < 1e-12) or the end of the Krylov
+   space stops the loop at any iteration. Before, the stop test required n_used >= min_iter first, so a breakdown at
+   the first iteration divided by zero (NaN, then "SVD did not converge"; a 64-site Heisenberg chain from a Neel
+   start at chi 128). Regression tests: tests/test_s5.py::test_ddmrg_ft_lanczos_breakdown_*.
+2. ddmrg_ft/algorithms/spectral.py, ThermalDDMRG.spectrum(n_jobs > 1): the frequency workers are spawned (new
+   `pool_context`, `POOL_START_METHOD = "spawn"`) with every BLAS thread variable at 1, and the caller's main module
+   is hidden from them while the pool starts. The source forked them; a forked child of a process whose BLAS had run
+   an OpenMP thread team (FlexiBLAS with the AOCL backend and OMP_NUM_THREADS > 1) hung at its first BLAS call: the
+   source's own test_parallel_matches_serial, its README ledger scripts and a 10-site correction vector hung to their
+   time limits. Numbers are unchanged (the same code on the same pickled payload). Regression test:
+   tests/test_s5.py::test_ddmrg_ft_parallel_frequencies_do_not_hang (an unguarded script, threaded BLAS first).
+
+Import side effect (unchanged from the source): `import ddmrg_ft` pins BLAS to one thread (threadpoolctl when
+installed, else OMP/OPENBLAS/MKL_NUM_THREADS by setdefault only). The suite imports it only inside its correction-
+vector verbs (dmrg_suite/ddmrg.py), so the rest of a process keeps its thread settings unless those verbs run.
