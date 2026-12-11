@@ -33,6 +33,16 @@ Sweeps. block2 counts half sweeps; one schedule sweep is two half sweeps. The ba
 environments once and runs the schedule on it one sweep at a time (setting that sweep's bond dimension, noise and
 solver tolerance, then ``DMRG.solve(2, ...)``), so wall times are per sweep and the environments are not rebuilt
 between sweeps (calling ``DMRGDriver.dmrg`` once per sweep rebuilds them every time).
+
+Excited states. State k is the DMRG ground state of H + w sum_{j<k} |psi_j><psi_j|. That is the next level only if
+the weight w exceeds E_k - E_0; otherwise the penalised H has a state of the levels below (at E_0 + w) at or under
+E_k, and the run returns that state or a mix with it, whose <H> lies between E_0 and E_k (the Heisenberg dimer in a
+field at the default w = 1 = its gap: 0.138 for the level 0.25). So each state k >= 1 is checked
+(``weight_certified``): its penalised energy must lie at least ``WEIGHT_MARGIN`` w below E_0 + w. Then the lowest
+level of the penalised H lies below every penalised state, so it is E_k and w exceeds E_k - E_0. With the default
+weight a state that fails the check is rerun from a new random MPS with w doubled (at most ``WEIGHT_DOUBLINGS`` times;
+the later states start from the raised w); with a weight given, or after the last doubling, the state is flagged
+(``extra["weight_check"]``) and a RuntimeWarning says why.
 """
 from __future__ import annotations
 
@@ -48,11 +58,22 @@ from importlib import metadata
 
 import numpy as np
 
-from ..model import ModelSpec, canonical_terms, heisenberg_pairs, merged_site_ops
+from ..model import ModelSpec, canonical_terms, heisenberg_pairs, merged_site_ops, sector_states
 from . import GroundState, Schedule, Unsupported, resolve_threads
 
 CAPS = {"ground_state": {"U1:Sz", "SU2"}, "S": {0.5}, "measure": set()}
 LETTER = {"Sz": "Z", "Sp": "P", "Sm": "M"}
+WEIGHT_MARGIN = 0.2     # excited state k is certified when its penalised energy lies >= 0.2 w below E_0 + w
+WEIGHT_DOUBLINGS = 6    # the default weight is doubled at most this often per state (up to 64 x the first)
+
+
+def weight_certified(penalised_energy, e0, w, margin=WEIGHT_MARGIN):
+    """Whether a state found as the ground state of H + w sum_{j<k} |psi_j><psi_j| is certified to be the next level
+    of H: its penalised energy lies at least ``margin`` w below E_0 + w, the lowest penalised level of the states
+    already found. The lowest level of the penalised H is then below every penalised state, so it is E_k, and
+    w > E_k - E_0. Otherwise w may not exceed E_k - E_0 (then the state found is one of the levels below, or a mix with
+    them), or the penalised gap is small enough to leave a mix in a finite number of sweeps."""
+    return penalised_energy - e0 <= (1.0 - margin) * w
 
 
 def loaded_flexiblas():
@@ -235,6 +256,9 @@ class Block2Backend:
                               f"any S and mixed S run on tenpy)")
         if spec.infinite:
             raise Unsupported("block2: finite MPS only (infinite MPS run on tenpy)")
+        if spec.N < 2:
+            raise Unsupported(f"block2: 2 or more sites (block2's DMRG sweeps a two-site block; this spec has "
+                              f"{spec.N}; a single site runs on tenpy)")
         # refused here, not only at run time, so that run.claims() lists only what block2 runs
         terms, _ = canonical_terms(spec)
         if any(abs(np.imag(c)) > 1e-15 for c, _ in terms):
@@ -254,12 +278,33 @@ class Block2Backend:
                 weight=None):
         """The ``n_states`` lowest states of the sector, one after the other: state k is the DMRG ground state of
         H + w sum_{j<k} |psi_j><psi_j| (block2 ``proj_mpss``), each on the full schedule. Its energy is
-        <psi_k|H|psi_k> / <psi_k|psi_k>, not the penalised eigenvalue. ``weight`` w must exceed E_k - E_0; default
-        max(1, |E_0| / 2). Returns a list of GroundState; ``extra["overlaps"]`` holds |<psi_j|psi_k>| for j < k."""
-        return self._run(spec, schedule, symmetry, sector, threads, n_states=n_states, weight=weight)
+        <psi_k|H|psi_k> / <psi_k|psi_k>, not the penalised eigenvalue. ``weight`` w (> 0) must exceed E_k - E_0;
+        default max(1, |E_0| / 2), doubled for a state that fails ``weight_certified`` and rerun (at most
+        ``WEIGHT_DOUBLINGS`` times; later states keep the raised w). Returns a list of GroundState;
+        ``extra["overlaps"]`` holds |<psi_j|psi_k>| for j < k, ``extra["weight"]`` the w of the state kept, and
+        ``extra["weight_check"]`` (states k >= 1) whether it is certified and each try's w, penalised energy and wall
+        time. A state not certified (a weight given, or after the last doubling) also raises a RuntimeWarning; its
+        ``wall_s`` counts every try. A sector with fewer than ``n_states`` states (U1:Sz: states of 2 S^z = sector;
+        SU2: multiplets of 2 S = sector) returns all of them, and each state's ``extra["sector_states"]`` gives their
+        number (the penalty would otherwise return an earlier state again, uncertified)."""
+        if weight is not None and not weight > 0:
+            raise ValueError(f"block2: weight must be > 0 (got {weight})")
+        self.check_excited(spec, symmetry)
+        n_sector = sector_states(spec.S_list, sector, multiplets=symmetry == "SU2")
+        n = min(n_states, n_sector) if n_sector > 0 else n_states     # an empty sector: block2's own error
+        out = self._run(spec, schedule, symmetry, sector, threads, n_states=n_states, weight=weight, n_run=n)
+        if n < n_states:
+            for g in out:
+                g.extra["sector_states"] = n_sector
+        return out
+
+    def check_excited(self, spec: ModelSpec, symmetry):
+        """The refusals of ``excited`` (the run's own first step; ``run.check_excited``): those of ``check``."""
+        self.check(spec, symmetry)
 
     def _run(self, spec: ModelSpec, schedule: Schedule, symmetry, sector, threads, psi0=None, keep_state=False,
-             n_states=1, weight=None):
+             n_states=1, weight=None, n_run=None):
+        """``n_states`` > 1: excited states (``excited``), of which the first ``n_run`` (default all) are run."""
         from pyblock2.driver.core import DMRGDriver, MPOAlgorithmTypes, SymmetryTypes
         self.check(spec, symmetry)
         su2 = symmetry == "SU2"
@@ -313,12 +358,31 @@ class Block2Backend:
                     ket = drv.get_random_mps(tag="KET", bond_dim=min(schedule.chi[0], 16), nroots=1)
                 impo = drv.get_identity_mpo() if n_states > 1 else None
                 kets, norms = [], []
-                for k in range(n_states):
-                    if k > 0:
-                        ket = drv.get_random_mps(tag=f"KET{k}", bond_dim=min(schedule.chi[0], 16), nroots=1)
-                    w = weight if weight is not None else (max(1.0, abs(results[0].energy) / 2) if results else 0.0)
-                    proj = {"proj_mpss": kets, "proj_weights": [float(w)] * len(kets)} if kets else {}
-                    sweeps, t_all, stopped = self._sweeps(drv, mpo, ket, schedule, const, proj)
+                w_auto = None       # the default weight: set after state 0, doubled when a state fails the check
+                for k in range(n_states if n_run is None else n_run):
+                    tries, t_all = [], 0.0
+                    while True:
+                        if k > 0:
+                            ket = drv.get_random_mps(tag=f"KET{k}" + (f"R{len(tries)}" if tries else ""),
+                                                     bond_dim=min(schedule.chi[0], 16), nroots=1)
+                        if weight is not None:
+                            w = weight
+                        elif k == 0:
+                            w = 0.0
+                        else:
+                            w = w_auto = w_auto if w_auto is not None else max(1.0, abs(results[0].energy) / 2)
+                        proj = {"proj_mpss": kets, "proj_weights": [float(w)] * len(kets)} if kets else {}
+                        sweeps, t_try, stopped = self._sweeps(drv, mpo, ket, schedule, const, proj)
+                        t_all += t_try
+                        if k == 0:
+                            break
+                        e_pen = sweeps[-1]["energy"]
+                        ok = weight_certified(e_pen, results[0].energy, w)
+                        tries.append({"weight": float(w), "penalised_energy": e_pen, "certified": ok,
+                                      "wall_s": t_try})
+                        if ok or weight is not None or len(tries) > WEIGHT_DOUBLINGS:
+                            break
+                        w_auto = 2.0 * w
                     extra = {"stopped_early": stopped, "schedule": schedule.to_dict(),
                              "chi_unit": "SU(2) multiplets" if su2 else "states", "threads": threads,
                              "flexiblas": blas, "openmp": omp}
@@ -331,6 +395,20 @@ class Block2Backend:
                                      overlaps=[abs(float(np.real(drv.expectation(kj, impo, ket))))
                                                / np.sqrt(nj * nrm) for kj, nj in zip(kets, norms)])
                         norms.append(nrm)
+                    if tries:
+                        chk = {"certified": ok, "rule": f"E_pen - E_0 <= {1 - WEIGHT_MARGIN:g} w",
+                               "weight_given": weight is not None, "tries": tries}
+                        if not ok:
+                            e0 = results[0].energy
+                            how = "weight given" if weight is not None else f"after {WEIGHT_DOUBLINGS} doublings"
+                            chk["reason"] = (
+                                f"block2 excited state {k} not certified: its penalised energy {e_pen:.12g} lies "
+                                f"{e_pen - e0:.6g} above E_0 = {e0:.12g}, more than {1 - WEIGHT_MARGIN:g} x the "
+                                f"weight {w:g} ({how}): the weight may not exceed E_{k} - E_0, and the level "
+                                f"{energy:.12g} may mix in the states below. Pass a larger weight= (above the largest "
+                                "gap asked for), or use tenpy (exact projection).")
+                            warnings.warn(chk["reason"], RuntimeWarning, stacklevel=3)
+                        extra["weight_check"] = chk
                     psi = None
                     if keep_state:
                         drv.copy_mps(ket, "WARM")

@@ -156,6 +156,108 @@ def test_excited_states_against_ed(backend, sym, sector, record):
            max_overlap=ov)
     assert np.max(np.abs(E - ref)) < 1e-8, (E, ref)
     assert ov < 1e-6
+    if backend == "block2":     # the default weight holds here: every state certified at the first weight
+        assert all(g.extra["weight_check"]["certified"] and len(g.extra["weight_check"]["tries"]) == 1
+                   for g in states[1:])
+
+
+def _field_model(N, J, fields, symmetry=("U1:Sz",)):
+    """Open Heisenberg chain of N sites, coupling J, plus sum_i h_i S^z_i for the (site, h_i) in ``fields``."""
+    spec = M.bond_list(N, [(i, i + 1, J) for i in range(N - 1)], symmetry=symmetry, name=f"chain{N}_J{J}")
+    spec.terms = spec.terms + [(complex(h), (("Sz", i),)) for i, h in fields]
+    return spec
+
+
+# (spec, sector 2S^z, n_states, ED levels or None, tries per state k >= 1 with the default weight 1)
+WEIGHT_CASES = {
+    # levels -0.75, 0.25: the gap equals the default weight; the old run returned 0.1379 for 0.25
+    "dimer_field": (lambda: _field_model(2, 1.0, [(0, -0.2), (1, -0.2)]), 0, 2, [-0.75, 0.25], [2]),
+    # gap 1.059 above the default weight; the old run returned E_0 for the second level
+    "chain3_field": (lambda: _field_model(3, 1.0, [(0, -0.2)]), 1, 2, None, [2]),
+    # levels -0.75, 0, 0.375: E_1 - E_0 = 0.75 below the default weight, E_2 - E_0 = 1.125 above it; the old run
+    # returned E_0 for the third level
+    "chain3_J0.75": (lambda: _field_model(3, 0.75, []), 1, 3, [-0.75, 0.0, 0.375], [1, 2]),
+}
+
+
+@pytest.mark.parametrize("case", list(WEIGHT_CASES))
+def test_block2_default_weight_below_a_gap(case, record):
+    """Regression: block2's excited states with the default weight max(1, |E_0| / 2) returned a wrong level, silently,
+    when E_k - E_0 was not below it. Now a state whose penalised energy is not certified (``weight_certified``) is
+    rerun with the weight doubled, and every level equals ED."""
+    build, sector, n, ref, n_tries = WEIGHT_CASES[case]
+    spec = build()
+    ref = np.array(ref) if ref is not None else _ed_levels(spec, sector, n)
+    sch = chi_ramp(16, chi0=4, final_sweeps=2, solver_tol=1e-13, seed=1)
+    states, _ = run.excited(spec, "block2", sch, sector=sector, n_states=n)
+    E = np.array([g.energy for g in states])
+    record("block2_excited_default_weight", case=case, E=E.tolist(), E_ed=ref.tolist(),
+           tries=[g.extra.get("weight_check", {}).get("tries") for g in states[1:]],
+           overlaps=[g.extra["overlaps"] for g in states])
+    assert np.max(np.abs(E - ref)) < 1e-9, (E, ref)
+    chk = [g.extra["weight_check"] for g in states[1:]]
+    assert all(c["certified"] and not c["weight_given"] for c in chk)
+    assert [len(c["tries"]) for c in chk] == n_tries
+    for c in chk:               # the default 1, doubled after each try that failed the check
+        assert [t["weight"] for t in c["tries"]] == [2.0 ** i for i in range(len(c["tries"]))]
+        assert [t["certified"] for t in c["tries"]] == [False] * (len(c["tries"]) - 1) + [True]
+    assert max(max(g.extra["overlaps"], default=0.0) for g in states) < 1e-6
+
+
+def test_block2_given_weight_is_kept_and_checked(record):
+    """A weight given is used as given: above the gap the level equals ED in one try; at or below it the state is
+    flagged (``weight_check`` certified False, with the reason) and a RuntimeWarning is raised; w <= 0 is refused."""
+    spec = _field_model(2, 1.0, [(0, -0.2), (1, -0.2)])           # levels -0.75, 0.25
+    sch = chi_ramp(16, chi0=4, final_sweeps=2, solver_tol=1e-13, seed=1)
+    states, _ = run.excited(spec, "block2", sch, sector=0, n_states=2, weight=10.0)
+    c = states[1].extra["weight_check"]
+    assert abs(states[1].energy - 0.25) < 1e-9 and c["certified"] and c["weight_given"] and len(c["tries"]) == 1
+    with pytest.warns(RuntimeWarning, match="not certified"):
+        bad, _ = run.excited(spec, "block2", sch, sector=0, n_states=2, weight=0.5)
+    c = bad[1].extra["weight_check"]
+    record("block2_excited_given_weight", E_w10=[g.energy for g in states], E_w05=[g.energy for g in bad],
+           tries_w05=c["tries"])
+    assert not c["certified"] and len(c["tries"]) == 1 and "weight given" in c["reason"]
+    assert bad[1].extra["weight"] == 0.5
+    for w in (0.0, -1.0):
+        with pytest.raises(ValueError, match="weight must be > 0"):
+            run.excited(spec, "block2", sch, sector=0, n_states=2, weight=w)
+
+
+def test_weight_certified_rule():
+    from dmrg_suite.backends.block2_backend import WEIGHT_MARGIN, weight_certified
+    assert WEIGHT_MARGIN == 0.2
+    assert weight_certified(0.25, -0.75, 2.0)            # 1.0 <= 1.6
+    assert not weight_certified(0.25, -0.75, 1.0)        # the level sits at E_0 + w: a mix
+    assert not weight_certified(-0.75 + 1.0, -0.75, 1.0)  # collapsed onto psi_0 (penalised energy E_0 + w)
+    assert weight_certified(-0.75, -0.75, 1.0)           # a level degenerate with E_0
+
+
+def test_tenpy_excited_state_where_the_ground_state_leaves_the_local_space(record):
+    """Regression: on the 3 x 4 periodic cluster of the ring-exchange example (12 spins 1/2, bond dimension exact),
+    TeNPy's second S^z = 0 level reached the exact level during the mixer sweeps; once the mixer was off it rose and
+    wandered 1e-5 to 3e-4 above it, a different amount each run, the last sweeps still moving by 1e-4. Next to the
+    chain ends the ground state has no weight in the local two-site space, and TeNPy's orthogonality projection
+    normalised rounding noise (norm 1e-13 to 3e-11) into a random direction that the update then had to avoid
+    (tenpy_backend docstring, "Excited-state trap")."""
+    pytest.importorskip("spin_model")
+    from spin_model import examples
+    from dmrg_suite import spinmodel
+    spec = spinmodel.load(examples.path("square_ring_exchange"), {"L": [3, 4], "bc": "periodic"})
+    ref = _ed_levels(spec, 0, 2)
+    sch = chi_ramp(256, chi0=32, final_sweeps=12)
+    states, _ = run.excited(spec, "tenpy", sch, symmetry="U1:Sz", sector=0, n_states=2)
+    g = states[1]
+    after_mixer = [s["energy"] - ref[1] for s in g.sweeps[sch.mixer_sweeps:]]
+    record("s3_excited_ring_exchange_3x4", E=[s.energy for s in states], E_ed=ref.tolist(),
+           dE_after_mixer=after_mixer, overlap=g.extra["overlaps"][0], ortho_dropped=g.extra.get("ortho_dropped"),
+           chi=g.sweeps[-1]["chi"])
+    assert abs(states[0].energy - ref[0]) < 1e-9
+    assert abs(g.energy - ref[1]) < 1e-9, (g.energy, ref[1])
+    assert max(abs(d) for d in after_mixer) < 1e-9, after_mixer       # every sweep without the mixer stays on it
+    assert abs(g.sweeps[-1]["energy"] - g.sweeps[-2]["energy"]) < 1e-10
+    assert g.extra["overlaps"][0] < 1e-8
+    assert g.extra["ortho_dropped"] > 0      # the run passes through updates where the projection is dropped
 
 
 def test_tenpy_shift_leaves_energies_unchanged():

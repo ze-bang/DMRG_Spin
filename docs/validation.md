@@ -43,16 +43,22 @@ python -m dmrg_suite.tier2 compare --dmrg t2/dmrg --ed t2/ed --out t2/compare.js
 
 ## Last full run
 
-Version 1.1.0, fresh installs: with both engines, the `models` extra and the vendored correction-vector engine
-(PyPI wheels on Python 3.12, and Python 3.14) every test of tiers 0 and 1 passes (267 passed; the 64 skipped need
-Julia or a GPU; the long rows named above were left out), every example passes, and so do the vendored engine's own
-tests. With one engine (TeNPy on Python 3.11, block2 on 3.12) the rows that need the other engine or an optional
-package skip and the rest pass (152 and 99 passed), and asking for the missing engine names the install command. With
-Julia on the CPU and on an NVIDIA GPU, the ITensors backend's tests and the finite-cylinder tests pass, none skipped
-(59 rows); the time-evolution, finite-temperature and dynamics tests without their slow rows pass with Julia on the
-CPU (61 passed, the 2 GPU rows skipped there). The records of these runs equal those of 1.0.0 to about 1e-13, except
-where a degenerate level is labelled or ordered differently from run to run.
+Version 1.2.0, fresh installs: with both engines, the `models` extra (spin_model 1.1.0 from its GitHub archive) and
+the vendored correction-vector engine, every test of tiers 0 and 1 passes on PyPI wheels with Python 3.12 (334
+passed; the 66 skipped need Julia or a GPU; the long rows named above were left out), every example passes, and so do
+the vendored engine's own tests. On Python 3.14 the same holds, except that one timing guard
+(`test_block2_threads_do_not_stall`: block2 on eight threads must take less than 3 x one thread + 5 s) missed its bar
+once, 33 s against 3.3 s, after passing in the same install's tier-0 run; run alone four more times, eight threads took
+about 1.0 s against 2.4-3.8 s on one. With one engine (TeNPy on Python 3.11, block2 on 3.12) the rows that need the
+other engine or an optional package skip and the rest pass (153 and 104 passed), and asking for the missing engine
+names the install command. Spin_Suite 1.0's tier-0 cases for this library, run on a fresh install with the `models`
+extra: every case run that has an exact reference agrees with it (81 cases; none disagree or fail).
 
-Tier 2 was not rerun for 1.1.0, which changes no ground-state numerics beyond block2's fixed default seed. At its
-last run, on the development code that 1.1.0 merges, all 24 rows passed, with largest errors 5.4e-12 in energy,
-5.5e-12 in the gap and 3.4e-10 in <S^z_i S^z_j> (bars 1e-9, 2e-9, 1e-6).
+The ITensors backend's tests need Julia and were not rerun for 1.2.0, whose only changes there are refusals made
+before Julia starts (one-site models, excited states). At 1.1.0, with Julia on the CPU and on an NVIDIA GPU, they and
+the finite-cylinder tests passed, none skipped (59 rows), and the time-evolution, finite-temperature and dynamics
+tests without their slow rows passed with Julia on the CPU (61 passed, the 2 GPU rows skipped there).
+
+Tier 2 was not rerun for 1.1.0 or 1.2.0, which change no ground-state numerics beyond block2's fixed default seed
+(1.1.0). At its last full run, on the development code that 1.1.0 merges, all 24 rows passed, with largest errors
+5.4e-12 in energy, 5.5e-12 in the gap and 3.4e-10 in <S^z_i S^z_j> (bars 1e-9, 2e-9, 1e-6).

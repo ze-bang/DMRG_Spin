@@ -1,4 +1,5 @@
-"""Command line: ``dmrg run <config.toml>``, ``dmrg spec-check <model.json>``, ``dmrg validate <tier>``.
+"""Command line: ``dmrg run <config.toml>``, ``dmrg spec-check <model.json>``, ``dmrg support <model.json>``,
+``dmrg validate <tier>``.
 
 ``dmrg run --help`` lists every config key with its default; a config with an unknown key is refused, with the
 closest known key suggested.
@@ -161,6 +162,15 @@ def main(argv=None):
                                    "most 16 sites also run the spec gate (every installed backend that claims the "
                                    "model against exact diagonalization to 1e-9).")
     s.add_argument("model", help="model file (dmrg_suite.model/1 or spin_model/1)")
+    u = sub.add_parser("support", help="print the support/1 answer for a model file: which tasks dmrg_suite can run "
+                                       "on it, with which engine, or why not",
+                       description="Print the support/1 answer (JSON) for a model file: for each task (ground_state, "
+                                   "spectrum, thermodynamics, dynamics, quench, classical_order) whether dmrg_suite "
+                                   "can run it, the engine that would, and every engine's verdict with its reason. "
+                                   "Nothing is run.")
+    u.add_argument("model", help="model file (spin_model/1, or dmrg_suite.model/1)")
+    u.add_argument("--cluster", help="spin_model/1 lattice-form files only: a cluster (JSON) replacing the file's, e.g. "
+                                     "'{\"L\": [2], \"bc\": \"infinite\"}'")
     v = sub.add_parser("validate", help="run the test tiers (needs a source checkout with tests/)",
                        description="tier0: unit and spec tests (minutes); tier1: exact results (minutes on 8 "
                                    "threads); all: both.")
@@ -185,6 +195,9 @@ def main(argv=None):
         else:
             out["spec_gate"] = "skipped: N > 16; run the gate on a <= 16-site instance of the same family"
         print(json.dumps(out, indent=1, default=str))
+    elif a.cmd == "support":
+        from .spinmodel import support_answer
+        print(json.dumps(support_answer(a.model, json.loads(a.cluster) if a.cluster else None), indent=1))
     elif a.cmd == "validate":
         marks = {"tier0": "tier0", "tier1": "tier1", "all": "tier0 or tier1"}[a.tier]
         tests = Path(__file__).resolve().parent.parent / "tests"

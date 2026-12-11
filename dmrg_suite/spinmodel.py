@@ -7,6 +7,7 @@ without it).
     spec = spinmodel.load("model.json", cluster={"L": [2, 4], "bc": ["infinite", "periodic"]})   # -> iDMRG
     doc = spinmodel.to_document(spec)                         # any ModelSpec as a spin_model/1 explicit document
     spinmodel.support(spec)                                   # every backend: claims it, or the reason it refuses
+    spinmodel.support_answer("model.json")                    # support/1: each task (ground state, spectrum, ...)
 
 Mapping (a file's lattice form expands to the explicit form in spin_model's documented site order, which is the MPS
 order):
@@ -167,6 +168,15 @@ def support(spec: M.ModelSpec, backends=("tenpy", "block2", "itensors")) -> list
             except (Unsupported, ValueError) as e:
                 rows.append({"backend": name, "symmetry": sym, "claims": False, "reason": f"{type(e).__name__}: {e}"})
     return rows
+
+
+def support_answer(model, cluster: dict | None = None) -> dict:
+    """The support/1 answer for ``model`` (a ModelSpec, or a model file: path, document or JSON text; ``cluster`` as
+    in ``load``): for each of the tasks ground_state, spectrum, thermodynamics, dynamics, quench and classical_order,
+    whether dmrg_suite can run it, the engine that would, and every engine's verdict with its reason, each from the
+    check its run makes first. ``dmrg support <file>`` prints it. Details: ``dmrg_suite.tasks``."""
+    from . import tasks
+    return tasks.answer(model, cluster)
 
 
 # ---- lattice-form documents of the dmrg_suite lattice builders ------------------------------------------------------

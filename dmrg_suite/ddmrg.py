@@ -36,6 +36,9 @@ def to_chain(spec: ModelSpec, symmetry="U1:Sz"):
     from ddmrg_ft.models.spin_chain import SpinChain
     if spec.infinite:
         raise Unsupported("ddmrg: finite specs only")
+    if spec.N < 2:
+        raise Unsupported(f"ddmrg: 2 or more sites (DDMRG_FT_Spin's engine sweeps a two-site block; on a single site "
+                          f"its T = 0 spectrum is NaN; this spec has {spec.N})")
     conserve = "Sz" if symmetry == "U1:Sz" else None
     if symmetry not in ("U1:Sz", "none", None):
         raise Unsupported(f"ddmrg: symmetry {symmetry!r} (U1:Sz or none)")

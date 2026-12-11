@@ -125,6 +125,7 @@ chi_max = 512
 ```bash
 dmrg run yc4.toml          # prints a JSON summary; `dmrg run --help` lists every key and its default
 dmrg spec-check model.json # verify a model's declared symmetries; on <= 16 sites, every backend against ED
+dmrg support model.json    # which tasks (ground state, spectrum, finite T, dynamics, quench) can run, and how
 dmrg validate tier0        # the test tiers, from a source checkout
 ```
 
@@ -162,6 +163,8 @@ triangular cylinders. See [docs/validation.md](docs/validation.md).
   checked one ([docs/features.md](docs/features.md#time-evolution-finite-temperature-and-dynamics)).
 - The ITensors backends keep the state in their Julia process: measure or evolve right after the run.
 - A model must declare the symmetries it uses; the library verifies them, but does not detect undeclared ones.
+- One or two sites: TeNPy solves a finite chain of 1 or 2 sites exactly (one two-site block); block2, the ITensors
+  backends, two-site TDVP and the correction vector refuse a single site; iDMRG needs a unit cell of 2 or more sites.
 
 ## Citing
 

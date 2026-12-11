@@ -126,6 +126,7 @@ def run_dmrg(out, threads, only=None):
                            dE_last_sweep=[g.sweeps[-1]["energy"] - g.sweeps[-2]["energy"] for g in states],
                            E_last_sweeps=[[w["energy"] for w in g.sweeps[-6:]] for g in states],
                            n_sweeps=len(sch.chi), mixer_sweeps=sch.mixer_sweeps,
+                           ortho_dropped=[g.extra.get("ortho_dropped") for g in states],
                            suite_commit=prov["suite_commit_short"])
                 if be == "tenpy" and sec == 0 and m.startswith("tri"):
                     zz = np.asarray(get_backend("tenpy").measure(states[0], ["SzSz"])["SzSz"])

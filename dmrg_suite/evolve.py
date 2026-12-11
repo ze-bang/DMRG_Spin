@@ -103,8 +103,10 @@ class Trajectory:
 
 
 # ---- what runs where ----------------------------------------------------------------------------------------------
-def support(spec: ModelSpec, method: str = "tdvp", backend: str = "tenpy", imaginary: bool = False) -> tuple:
-    """(True, "") when ``backend`` runs ``method`` on this spec, else (False, the reason)."""
+def support(spec: ModelSpec, method: str = "tdvp", backend: str = "tenpy", imaginary: bool = False,
+            nsite: int = 2) -> tuple:
+    """(True, "") when ``backend`` runs ``method`` on this spec, else (False, the reason). ``nsite``: that of a TDVP
+    run (``Evolution.nsite``; TeNPy's two-site TDVP needs 2 or more sites)."""
     if method not in METHODS:
         return False, f"method {method!r}: have {METHODS}"
     if spec.infinite:
@@ -119,6 +121,9 @@ def support(spec: ModelSpec, method: str = "tdvp", backend: str = "tenpy", imagi
         return True, ""
     if backend != "tenpy":
         return False, f"unknown backend {backend!r}"
+    if method == "tdvp" and nsite == 2 and spec.N < 2:
+        return False, (f"tdvp: two-site TDVP needs 2 or more sites (this spec has {spec.N}); a single site evolves "
+                       "by tebd or one-site TDVP (nsite 1)")
     if method == "tebd":
         terms, _ = canonical_terms(spec)
         many = [ops for _, ops in terms if len({s for _, s in ops}) > 2]
@@ -129,7 +134,7 @@ def support(spec: ModelSpec, method: str = "tdvp", backend: str = "tenpy", imagi
 
 
 def _check(spec, cfg: Evolution, backend, imaginary):
-    ok, why = support(spec, cfg.method, backend, imaginary)
+    ok, why = support(spec, cfg.method, backend, imaginary, cfg.nsite)
     if not ok:
         raise Unsupported(why)
     if cfg.method == "tebd" and cfg.order not in TROTTER_ORDERS:

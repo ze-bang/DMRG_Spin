@@ -141,6 +141,36 @@ def default_cooling(spec: ModelSpec, chi=256, dt=0.025) -> Evolution:
                                                                                    chi=chi)
 
 
+def default_metts(spec: ModelSpec) -> Evolution:
+    """The imaginary-time evolution ``metts`` takes when given none: TEBD order 2 at dt 0.05 when every term is one-
+    or two-site, else two-site TDVP; chi 128."""
+    ok, _ = support(spec, "tebd")
+    return Evolution(method="tebd", order=2, dt=0.05, chi=128) if ok else Evolution(method="tdvp", nsite=2, dt=0.05,
+                                                                                     chi=128)
+
+
+ENGINES = ("purification", "metts")
+
+
+def engine_support(spec: ModelSpec, engine: str = "purification", cfg: Evolution | None = None) -> tuple:
+    """(True, "") when ``cool`` (engine "purification") or ``metts`` ("metts") runs this spec with the evolution
+    ``cfg`` (default: the one each takes, ``default_cooling`` / ``default_metts``), else (False, the reason). These are
+    the checks each makes before it evolves (both call this function), so ``spinmodel.support_answer``, which asks it
+    too, agrees with the runs: purification needs the doubled chain (``doubled``: finite specs) and an imaginary-time
+    evolution of it on TeNPy (``evolve.support``); METTS an imaginary-time evolution of the spec itself."""
+    if engine == "purification":
+        try:
+            spec2 = doubled(spec, 1.0, 0.0)
+        except Unsupported as e:
+            return False, str(e)
+        c = cfg or default_cooling(spec)
+        return support(spec2, c.method, "tenpy", True, c.nsite)
+    if engine == "metts":
+        c = cfg or default_metts(spec)
+        return support(spec, c.method, "tenpy", True, c.nsite)
+    raise ValueError(f"engine {engine!r}: have {ENGINES}")
+
+
 def cool(spec: ModelSpec, betas, cfg: Evolution | None = None, symmetry="U1:Sz", observables=("Sz",),
          warmup="auto", measure=None) -> Thermal:
     """Purified thermal states exp(-beta H / 2)|1>> at each beta of ``betas`` (ascending, >= 0). ``cfg.dt`` is the
@@ -152,6 +182,9 @@ def cool(spec: ModelSpec, betas, cfg: Evolution | None = None, symmetry="U1:Sz",
     betas = [float(b) for b in betas]
     if any(b < 0 for b in betas) or any(b2 < b1 for b1, b2 in zip(betas, betas[1:])):
         raise ValueError("betas must ascend from >= 0")
+    ok, why = engine_support(spec, "purification", cfg)
+    if not ok:
+        raise Unsupported(why)
     spec2 = doubled(spec, 1.0, 0.0)
     M2, const2 = tenpy_model(spec2, symmetry)
     psi0 = infinite_temperature_state(spec2, symmetry)
@@ -232,10 +265,10 @@ def metts(spec: ModelSpec, beta: float, n_samples: int, cfg: Evolution | None = 
     if basis == "zx" and symmetry == "U1:Sz":
         raise Unsupported("metts: basis 'zx' collapses in the x basis, which breaks S^z conservation; use symmetry "
                           "'none' (grand canonical) or basis 'z' (the canonical ensemble of one S^z sector)")
-    if cfg is None:
-        ok, _ = support(spec, "tebd")
-        cfg = Evolution(method="tebd", order=2, dt=0.05, chi=128) if ok else Evolution(method="tdvp", nsite=2,
-                                                                                         dt=0.05, chi=128)
+    cfg = cfg or default_metts(spec)
+    ok, why = engine_support(spec, "metts", cfg)
+    if not ok:
+        raise Unsupported(why)
     model = tenpy_model(spec, symmetry)
     M, const = model
     be = TenpyBackend()

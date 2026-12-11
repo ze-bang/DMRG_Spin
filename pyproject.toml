@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dmrg-spin"
-version = "1.1.0"
+version = "1.2.0"
 description = "DMRG for quantum spin lattice models over TeNPy, block2 and ITensorMPS: finite and infinite MPS, time evolution, finite temperature and dynamics, one checked model format, provenance"
 readme = "README.md"
 license = "MIT"
@@ -25,7 +25,7 @@ tenpy = ["physics-tenpy==1.1.1"]
 block2 = ["block2==0.5.4"]
 # Reader of the spin_model/1 model file (dmrg_suite.spinmodel; ED of mixed-spin models), pinned to a commit (an
 # archive URL, so no git is needed to install it).
-models = ["spin_model @ https://github.com/ze-bang/spin_model/archive/31e2dddc8a50436ae7ae5eaec6d481b1dbd147e6.tar.gz"]
+models = ["spin_model @ https://github.com/ze-bang/spin_model/archive/8533feec83d40f8f7759c95830d03672c428093a.tar.gz"]
 test = ["pytest"]
 
 [project.urls]

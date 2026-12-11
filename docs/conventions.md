@@ -33,6 +33,13 @@ These matter if you drive the engines directly; through this library they are ha
   per sweep the mixer would never switch off (energies at a given chi stay above the converged value, e.g. 9e-9 on an
   18-site cylinder at exact chi, and discarded weights are inflated). The library passes False;
   `extra["mixer_on_at_end"]` records the mixer's state at the end of a run.
+- TeNPy's `orthogonal_to` (excited states) projects, at each two-site update, the normalised local projection of
+  every earlier state out of the local space; its Gram-Schmidt keeps a projection down to norm 1e-14. Where an
+  earlier state has no weight in the local space (with the mixer off and the bond bases shrunk to the state's own),
+  that projection is rounding noise, normalised into a random direction the update must avoid: on the 3 x 4 periodic
+  ring-exchange cluster the second S^z = 0 level rose from the exact level to 1e-5 - 3e-4 above it and never settled.
+  The library's excited-state engine drops projections below norm `ORTHO_DROP_TOL` = 1e-6 (`tenpy_backend`;
+  `extra["ortho_dropped"]` counts the updates where one was dropped).
 - TeNPy's `MPS.from_product_state(sites, [int, ...])` reads the integers in a site's *unsorted* basis (its default
   `permute=True`), while `site.get_op(...)` is in the charge-sorted one; on `SpinHalfSite(conserve="Sz")` the two
   orders are reversed (sorted: down, up), so a start built from `get_op("Sz")` is spin-flipped: sector 2 S^z = s runs

@@ -1,5 +1,70 @@
 # Changelog
 
+## 1.2.0 (2026-12-10)
+
+This release adds the `support/1` answer (which tasks the library can run on a model file, with which engine, and
+why not where it cannot), runs or refuses models of one or two sites, fixes three ways excited states could come out
+wrong, and reads model files with spin_model 1.1.0. It is the first release that Spin_Suite 1.0 can plan with:
+Spin_Suite asks each code for its `support/1` answer before it runs anything, and earlier releases have none.
+
+**Excited-state numbers from earlier versions that could be wrong.** All three affect `run.excited` (levels k >= 1 above
+the ground state, and the gaps and spectra computed from them) in every version up to and including 1.1.0. Check
+such numbers, or rerun them with 1.2.0:
+
+- block2 (`run.excited(spec, "block2", ...)`): a level k >= 1 could be the wrong level, without a warning, whenever
+  the default penalty weight w = max(1, |E_0| / 2) was not larger than E_k - E_0, the distance of that level from
+  the ground-state energy E_0. This happens on small clusters, in fields and for higher levels. An earlier level with
+  E_k - E_0 above 0.8 w is not certified. Version 1.2.0 checks each level and raises the weight when needed.
+- TeNPy (`run.excited(spec, "tenpy", ...)`): a level k >= 1 could stop 1e-5 to 3e-4 above the exact level, at a
+  value that changed from run to run, even at a bond dimension large enough to be exact; its last sweeps were still
+  moving. It happened where an earlier state had no weight on the two sites being updated. In 1.2.0,
+  `extra["ortho_dropped"] > 0` marks a run that met this case.
+- Both engines, when `n_states` exceeded the number of states the sector holds (small clusters, or sectors near
+  full polarization): the extra levels were not levels. TeNPy returned the sector's last state again, with overlap 1
+  with it in `extra["overlaps"]`, at a meaningless energy; block2 returned an earlier state again with a
+  RuntimeWarning. An overlap near 1 with an earlier state spots them. In 1.2.0 the list stops at the sector's states.
+
+Apart from these three fixes, no number of a call that worked in 1.1.0 changes.
+
+- `spinmodel.support_answer(model)` and `dmrg support model.json`: the `support/1` answer, for each task
+  (ground_state, spectrum, thermodynamics, dynamics, quench, classical_order) whether the suite can run it on a model
+  file, the engine that would, and every engine's verdict with its reason (module `dmrg_suite.tasks`).
+- Checks shared by a run and the answer: `run.check_excited` (excited states; the ITensors backends refuse them
+  before running), `excitations.check`, `thermal.engine_support` (purification and METTS), `thermal.default_metts`.
+  Results of every existing call are unchanged.
+- Models of one or two sites. TeNPy's `ground_state` and `excited` on a finite chain of 1 or 2 sites (one two-site
+  block, which TeNPy's two-site DMRG does not sweep) now solve it exactly (dense diagonalization of the MPO,
+  `extra["exact"]`) instead of raising AssertionError. Checks now refuse, with the reason, what used to crash on
+  such models: TeNPy iDMRG on a 1-site unit cell; block2 and the ITensors backends on 1 site; two-site TDVP on 1
+  site (`evolve.support` takes the run's `nsite`); the correction vector on 1 site (it returned NaN). The
+  `support/1` answer follows, so it and the runs agree. Results on 3 or more sites are unchanged.
+- Fix: block2's excited states (`run.excited(spec, "block2", ...)`) returned a wrong level k >= 1, without a warning,
+  when the default penalty weight max(1, |E_0| / 2) did not exceed E_k - E_0 (small clusters, fields, higher levels).
+  Each state k >= 1 is now checked: its penalised energy must lie at least 0.2 w below E_0 + w, which proves
+  w > E_k - E_0. With the default weight a state that fails is rerun with the weight doubled (up to 6 times; later
+  states keep the raised weight); with a `weight=` given, or after the last doubling, it is flagged
+  (`extra["weight_check"]`) and a RuntimeWarning says why. `weight <= 0` is refused. Runs whose states pass at the
+  first weight (every validated case) are unchanged.
+- Fix: TeNPy excited states (`run.excited(spec, "tenpy", ...)`, states k >= 1) could stop 1e-5 to 3e-4 above the
+  exact level and keep moving, even at an exact bond dimension: where an earlier state had no weight in the local
+  two-site space, TeNPy's orthogonality projection turned rounding noise into a random constraint. Such projections
+  (norm below 1e-6) are now dropped; `extra["ortho_dropped"]` counts the updates where that happened. Excited-state
+  energies of runs that met the trap change (to the exact level); others are unchanged to rounding.
+- Fix: `run.excited` asked for more states than the sector holds now returns all the states of the sector (a
+  shorter list), and each state's `extra["sector_states"]` gives their number, as spin_model's ED returns at most a
+  sector's levels. `model.sector_states` counts the states of an S^z sector, or the SU(2) multiplets of a total spin.
+  Before, TeNPy on 3 or more sites returned the last state again at a meaningless energy, block2 returned an earlier
+  state again with a RuntimeWarning, and the exact path on 1 or 2 sites raised ValueError. Calls that ask for no more
+  states than the sector holds are unchanged.
+- The `models` extra pins spin_model 1.1.0 (commit 8533fee, tag v1.1.0; 1.1.0 of this library pinned spin_model
+  1.0.0). spin_model 1.1.0 adds quenched disorder: format `spin_model/1.1`, a `disorder` block (random couplings or
+  fields) and `spin_model.disorder.draw`, which writes one realization as a plain `spin_model/1` model. dmrg_suite
+  does not average over disorder: it refuses a disordered file (its reader, the support/1 answer) and runs drawn
+  realizations. Every `spin_model/1` file reads as before, with the same hash.
+- spin_model 1.1.0 also fixes `ed.sector_dim`, which raised `ValueError` on a sector with K >= 2 spin flips and a
+  site with 2S >= K + 2, and so stopped the reference ED, and the spec gate, of any mixed-spin model with a site of
+  spin 2 or more. No count, energy or other number changes where it did not raise.
+
 ## 1.1.0 (2026-12-05, first public release)
 
 Versions before 1.1.0 were development versions and were not published. This release contains:

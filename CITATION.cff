@@ -6,8 +6,8 @@ message: >-
   If you use this software in your research, please cite it as below, and also cite the
   engine you ran it on: TeNPy, block2 or ITensorMPS (listed under references).
 type: software
-version: "1.1.0"
-date-released: "2026-12-05"
+version: "1.2.0"
+date-released: "2026-12-10"
 url: "https://github.com/ze-bang/DMRG_Spin"
 repository-code: "https://github.com/ze-bang/DMRG_Spin"
 license: MIT

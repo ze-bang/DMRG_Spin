@@ -42,9 +42,11 @@ model.check_symmetry(spec, "U1:Sz")            # raises SymmetryError if not dec
 gs, obs, prov = run.ground_state(spec, backend="tenpy", schedule=run.chi_ramp(256), symmetry="U1:Sz", sector=0,
                                  measure=(), out=None, threads=None)
 run.excited(spec, backend, schedule, sector=0, n_states=3)   # the lowest levels of one sector, by orthogonality
+                                   # (at most the sector's states; extra["sector_states"] when it holds fewer)
 run.spec_gate(spec, tol=1e-9)      # small instance: every installed backend and symmetry mode against ED
 run.cross_backend(spec, schedule)  # every claiming backend on one schedule; energies must agree
 run.claims(spec)                   # the (backend, symmetry) pairs that can run this spec
+run.check_excited(spec, backend, symmetry)   # the checks run.excited makes before it runs (raises with the reason)
 ```
 
 `backend` is `"tenpy"`, `"block2"`, `"itensors"` or `"itensors-gpu"`. `ground_state` also takes `psi0` (a warm
@@ -93,7 +95,37 @@ to write it anyway, which is recorded).
 | `dmrg_suite.scan` | the scan protocol over a parameter, with its hysteresis flag |
 | `dmrg_suite.observables` | the static structure factor S^zz(q) from measured correlations |
 | `dmrg_suite.ed` | exact diagonalization of small specs (sectors, a given basis, momentum-resolved levels) |
-| `dmrg_suite.spinmodel` | reading and writing `spin_model/1` files (needs the `spin_model` package) |
+| `dmrg_suite.spinmodel` | reading and writing `spin_model/1` files (needs the `spin_model` package); `support(spec)`, every backend's claim or refusal for ground states; `support_answer(file)`, the task-level answer below |
+| `dmrg_suite.tasks` | the `support/1` answer: for each task (ground_state, spectrum, thermodynamics, dynamics, quench, classical_order) whether the suite can run it on a model file, the engine that would, and every engine's verdict with its reason |
 | `dmrg_suite.tier2`, `tier2_s3`, `tier2_s4`, `tier3` | the validation drivers of tiers 2 and 3 ([validation.md](validation.md)) |
 
 [features.md](features.md) shows each in use, with the test that fences it.
+
+## Which tasks can run on a model: `spinmodel.support_answer`
+
+```python
+ans = spinmodel.support_answer("model.json")        # or a ModelSpec, a document or JSON text; cluster= as in load
+ans["tasks"]["spectrum"]   # {"can": True, "engine": "tenpy/U1:Sz/excited", "cost": None, "reasons": [], "engines": {...}}
+```
+
+```bash
+dmrg support model.json                                   # the same answer as JSON; nothing is run
+dmrg support chain.json --cluster '{"L": [2], "bc": "infinite"}'
+```
+
+The answer (schema name `support/1`, a format shared by several spin codes so that one planner can ask each of them
+the same question) lists six tasks. For each: `can`, `engine` (the first engine that can, in the order below),
+`cost` (null: no estimate yet), `reasons` (one sentence per obstacle when it cannot), `engines` (every engine's
+verdict and reason) and, for the excitation ansatz, `approximation`. Each verdict comes from the check its own run
+makes first, so the answer and a run agree.
+
+| Task | Engines, in order of preference | The check |
+|---|---|---|
+| `ground_state` | `<backend>/<symmetry>`: tenpy (U1:Sz, none), block2 (SU2, U1:Sz), itensors (U1:Sz, none); iDMRG on tenpy for infinite MPS | `spinmodel.support` |
+| `spectrum` | finite MPS: `<backend>/<symmetry>/excited` (tenpy, block2; levels by orthogonality); infinite MPS: `tenpy/excitation-ansatz` | `run.check_excited`; `excitations.check` |
+| `thermodynamics` | `tenpy/purification`, `tenpy/metts` | `thermal.engine_support` |
+| `dynamics` | `tenpy/tdvp`, `tenpy/tebd`, `itensors/tdvp` (real time), `ddmrg` (correction vector) | `evolve.support` and, for itensors, the backend's check; `ddmrg.to_chain` |
+| `quench` | `tenpy/tdvp`, `tenpy/tebd`, `itensors/tdvp` | as for dynamics |
+| `classical_order` | none | |
+
+A model file the reader refuses as a whole (for example a non-Hermitian H) gets every task refused with that reason.

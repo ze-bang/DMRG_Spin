@@ -250,6 +250,54 @@ def test_gate_reference_follows_the_run_symmetry():
 
 
 @pytest.mark.tier0
+def test_gate_reference_with_a_spin_two_site():
+    """Regression: the reference ED of a spec with mixed spins (spin_model's ed) raised ValueError in every S^z
+    sector with K = (sum 2S - 2 S^z) / 2 >= 2 spin flips and a site with 2S >= K + 2, so the gate reference of a run
+    without symmetry, which visits every sector, failed on any mixed-spin spec with a site of spin 2 or more. The
+    open chain S = 1/2, 2, 1/2, 2 with Heisenberg bonds has the Lieb-Mattis ground multiplet S_tot = |4 - 1| = 3:
+    the lowest levels of sectors 2 S^z = 0 and 6 (K = 2) are equal, and equal the lowest level of the whole space
+    (100 states, no sectors); sector 8 lies above."""
+    doc = {"format": "spin_model/1", "name": "ferrimagnet_half_two", "N": 4, "S": [0.5, 2, 0.5, 2],
+           "terms": [{"exchange": 1.0, "sites": [i, i + 1]} for i in range(3)]}
+    spec = spinmodel.load(doc)
+    assert spec.mixed_S
+    E_all = float(sm.ed.ground_state(sm.load(doc), None)[0])
+    (E0, m0), (E6, m6) = run.gate_reference(spec, "U1:Sz", 0), run.gate_reference(spec, "U1:Sz", 6)
+    assert (m0, m6) == (0, 6) and abs(E0 - E_all) < 1e-10 and abs(E6 - E_all) < 1e-10
+    E, m = run.gate_reference(spec, "none", 0)
+    assert abs(E - E_all) < 1e-10 and m % 2 == 0 and abs(m) <= 6        # the multiplet: any sector from -6 to 6
+    assert float(sm.ed.ground_state(sm.load(doc), 8)[0]) > E_all + 1e-6
+
+
+@pytest.mark.tier0
+def test_a_disordered_model_file_is_refused_and_its_realizations_run():
+    """spin_model 1.1 adds quenched disorder (format spin_model/1.1 with a 'disorder' block: random couplings or
+    fields). dmrg_suite does not average over disorder, so its reader and the support/1 answer refuse such a file, and
+    spin_model's own reader refuses the block in either format. A drawn realization is a plain spin_model/1 model that
+    dmrg_suite runs: the 12-site random-field Ising chain of spin_model's examples, realization 0, by TeNPy without
+    symmetry at the exact bond dimension 64, equals spin_model's ED within the gate bar."""
+    if not hasattr(sm, "disorder"):
+        pytest.skip("spin_model before 1.1 has no disorder")
+    doc = examples.disordered_document("tfim_chain_random_field")
+    for d in (doc, json.dumps(doc)):
+        with pytest.raises(ValueError, match="neither"):
+            spinmodel.load(d)
+        with pytest.raises(ValueError, match="neither"):
+            spinmodel.support_answer(d)
+    as10 = {**doc, "format": "spin_model/1"}
+    with pytest.raises(ValueError, match="quenched disorder"):
+        spinmodel.load(as10)
+    with pytest.raises(ValueError, match="quenched disorder"):
+        spinmodel.support_answer(as10)
+    m = sm.disorder.draw(doc, realization=0)
+    spec = spinmodel.load(m.to_dict())
+    assert spec.params["spin_model_hash"] == m.hash and "U1:Sz" not in spec.symmetry
+    E_ed = sm.ed.ground_energy(m)["E0"]
+    gs, _, _ = run.ground_state(spec, "tenpy", chi_ramp(64, chi0=16, solver_tol=1e-12), symmetry=None)
+    assert abs(gs.energy - E_ed) < GATE_BAR
+
+
+@pytest.mark.tier0
 def test_tenpy_starts_in_the_requested_sector():
     """Regression: a U(1) spin-1/2 run in sector 2 S^z = 2 with a field
     along z reaches ED's sector +2, not -2, and a start list of S^z values is the state it names."""

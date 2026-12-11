@@ -16,4 +16,4 @@ cylinders: correlation lengths, momenta, topological entanglement entropy, the e
 ``thermal``, ``dynamics`` and ``ddmrg`` (real time, finite temperature, spectral functions), ``spinmodel`` (model files
 of the spin_model package).
 """
-__version__ = "1.1.0"      # = pyproject's version; a release is the git tag v<__version__>
+__version__ = "1.2.0"      # = pyproject's version; a release is the git tag v<__version__>

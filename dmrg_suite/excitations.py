@@ -185,6 +185,14 @@ def one_column_state(psi, columns, tol=1e-6):
     return (Bs, [psi.get_SL(i) for i in range(spc)]), check
 
 
+def check(spec: ModelSpec):
+    """The refusal ``excitations`` makes from the spec alone, before it looks at a state: a finite spec (ValueError).
+    ``spinmodel.support_answer`` asks the same function."""
+    if not spec.infinite:
+        raise ValueError("excitations: spec is not infinite (the plane-wave ansatz runs on infinite MPS; excited "
+                         "states of a finite MPS: run.excited)")
+
+
 def excitations(spec: ModelSpec, psi, dsz: int = 0, kx=(0.0,), n: int = 1, ky=None, columns: int | None = None,
                 shift_tol: float = 1e-6, lanczos: dict | None = None, sum_tol: float = 1e-10,
                 max_sum_iterations: int = 20000, sum_method: str = "explicit", options: dict | None = None,
@@ -211,8 +219,7 @@ def excitations(spec: ModelSpec, psi, dsz: int = 0, kx=(0.0,), n: int = 1, ky=No
     "folded", "kx_equivalent"}]}."""
     from tenpy.algorithms.plane_wave_excitation import PlaneWaveExcitationEngine
     from .backends.tenpy_backend import TenpyBackend
-    if not spec.infinite:
-        raise ValueError("excitations: spec is not infinite")
+    check(spec)
     if psi.finite or psi.L != spec.N:
         raise ValueError(f"excitations: psi must be an infinite MPS with the spec's unit cell ({spec.N} sites)")
     if ky is not None:

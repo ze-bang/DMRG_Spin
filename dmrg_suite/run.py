@@ -8,7 +8,7 @@ from .backends import (BACKENDS, BackendNotInstalled, GroundState, Schedule, Uns
                        chi_ramp, get_backend)
 from .model import ModelSpec, check_symmetry
 
-__all__ = ["ground_state", "excited", "claims", "spec_gate", "gate_reference", "cross_backend", "GateFailure",
+__all__ = ["ground_state", "excited", "check_excited", "claims", "spec_gate", "gate_reference", "cross_backend", "GateFailure",
            "chi_ramp", "Schedule", "GroundState", "Unsupported", "BackendNotInstalled"]
 
 
@@ -186,16 +186,29 @@ def cross_backend(spec: ModelSpec, schedule: Schedule, tol: float = 1e-7, sector
     return rows, spread
 
 
-def excited(spec: ModelSpec, backend="tenpy", schedule: Schedule | None = None, symmetry="U1:Sz", sector=0,
-            n_states=2, weight=None, threads=None, truncation=None, out=None, allow_dirty=False, config=None):
-    """The ``n_states`` lowest states of one symmetry sector by orthogonality (TeNPy: exact projection; block2: an
-    energy penalty ``weight`` on the states already found), each on the full schedule. Checks as ``ground_state``.
-    Returns (list of GroundState, provenance record); with ``out`` (a directory) state k is written to
-    ``out/state{k}.h5``. ``truncation`` as in ``ground_state``, per state."""
+def check_excited(spec: ModelSpec, backend="tenpy", symmetry="U1:Sz"):
+    """The checks ``excited`` makes before it runs: the spec, the symmetry (declared and satisfied by the terms), the
+    backend's ``check_excited`` (its ground-state check, and whether it offers excited states for this spec). Raises
+    Unsupported, SymmetryError or ValueError with the reason; returns the backend. ``spinmodel.support_answer`` asks
+    the same function, so its answer and the run agree."""
     spec.validate()
     check_symmetry(spec, symmetry)
     be = get_backend(backend)
-    be.check(spec, symmetry)
+    be.check_excited(spec, symmetry)
+    return be
+
+
+def excited(spec: ModelSpec, backend="tenpy", schedule: Schedule | None = None, symmetry="U1:Sz", sector=0,
+            n_states=2, weight=None, threads=None, truncation=None, out=None, allow_dirty=False, config=None):
+    """The ``n_states`` lowest states of one symmetry sector by orthogonality (TeNPy: exact projection; block2: an
+    energy penalty ``weight`` on the states already found, checked per state and raised from its default when a state
+    fails the check: see ``block2_backend.weight_certified``), each on the full schedule. Checks as
+    ``ground_state``. A sector with fewer than ``n_states`` states returns all of them (the list is shorter, and each
+    state's ``extra["sector_states"]`` gives the sector's number of states), as ``spin_model.ed`` returns at most a
+    sector's levels.
+    Returns (list of GroundState, provenance record); with ``out`` (a directory) state k is written to
+    ``out/state{k}.h5``. ``truncation`` as in ``ground_state``, per state."""
+    be = check_excited(spec, backend, symmetry)
     if n_states < 1:
         raise ValueError("n_states >= 1")
     schedule = schedule or chi_ramp(256)

@@ -193,6 +193,9 @@ class ItensorsBackend:
                               f"{sorted(set(spec.S_list))}; any S and mixed S run on tenpy)")
         if spec.infinite:
             raise Unsupported(f"{self.name}: finite MPS only (infinite MPS run on tenpy)")
+        if spec.N < 2:
+            raise Unsupported(f"{self.name}: 2 or more sites (ITensorMPS's dmrg and tdvp refuse a single site; this "
+                              f"spec has {spec.N}; it runs on tenpy)")
         # the translator (DMRGSuiteJL.merge_sites) multiplies factors on one site for spin 1/2 only; refused here
         # too, so that claims() lists only what runs
         if spec.S_list[0] != 0.5 and any(_same_site(ops) for _, ops in spec.terms):
@@ -250,8 +253,13 @@ class ItensorsBackend:
                            symmetry=symmetry, sector=sector, wall_s=float(res["wall_s"]),
                            psi=JuliaState(s, int(res["state"]), self.device), extra=extra)
 
-    def excited(self, spec, schedule, **kw):
+    def check_excited(self, spec: ModelSpec, symmetry):
+        """The refusals of ``excited`` (``run.check_excited``): those of ``check``, then excited states altogether."""
+        self.check(spec, symmetry)
         raise Unsupported(f"{self.name}: excited states are not offered yet (tenpy, block2)")
+
+    def excited(self, spec, schedule, symmetry="U1:Sz", **kw):
+        self.check_excited(spec, symmetry)
 
     def measure(self, gs: GroundState, observables):
         observables = list(observables)

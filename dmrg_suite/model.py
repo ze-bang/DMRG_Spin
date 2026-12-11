@@ -141,6 +141,37 @@ class ModelSpec:
                 raise ValueError(f"unknown symmetry {sym!r}")
 
 
+def sector_states(S_list, twoSz=None, multiplets=False) -> int:
+    """The number of states of the spins ``S_list`` (one S per site) with 2 S^z_total = ``twoSz``, or of the whole
+    space (``twoSz`` None); with ``multiplets``, the number of SU(2) multiplets of total spin ``twoSz`` / 2 (the
+    states of ``twoSz`` less those of ``twoSz`` + 2). Exact integers, by the recursion of spin_model's
+    ``ed.sector_dim`` over the sites (the count of a long chain is astronomically large; it stays exact)."""
+    twoS = [int(round(2 * s)) for s in S_list]
+    tot = sum(twoS)
+    if twoSz is None:
+        n = 1
+        for t in twoS:
+            n *= t + 1
+        return n
+
+    def count(m):
+        K2 = tot - int(m)
+        if K2 % 2 or K2 < 0 or K2 > 2 * tot:
+            return 0
+        K = min(K2 // 2, tot - K2 // 2)         # flipping every spin maps 2 S^z = m to -m: count the fewer flips
+        ways = np.zeros(K + 1, dtype=object)     # ways[j]: states of the sites so far with j spin flips
+        ways[0] = 1
+        for t in twoS:
+            new = np.zeros(K + 1, dtype=object)
+            for k in range(min(t, K) + 1):
+                new[k:] += ways[:K + 1 - k]
+            ways = new
+        return int(ways[K])
+    if multiplets:
+        return count(twoSz) - count(int(twoSz) + 2) if twoSz >= 0 else 0
+    return count(twoSz)
+
+
 # ---- canonical form ---------------------------------------------------------------------------------------------
 def canonical_terms(spec: ModelSpec):
     """Expand Sx, Sy into Sp, Sm; drop Id; order factors by site (factors on one site keep their order); merge equal

@@ -1,6 +1,6 @@
 # Benchmark results
 
-Measured with development version 0.1.0 (its TeNPy and block2 ground-state code is that of 1.1.0) on one cluster node with two AMD EPYC 9655 processors (192 cores), Python 3.14, TeNPy
+Measured with development version 0.1.0 (its TeNPy and block2 ground-state code is that of 1.1.0 and 1.2.0) on one cluster node with two AMD EPYC 9655 processors (192 cores), Python 3.14, TeNPy
 1.1.1 and block2 0.5.4. numpy and scipy there use FlexiBLAS with the AOCL backend (a multithreaded BLIS-family BLAS);
 block2 runs on OpenBLAS at one thread inside its own threads (the library's BLAS guard, [../docs/conventions.md](../docs/conventions.md)).
 Each run had the cores its table lists, in a batch job of its own unless said otherwise. Energies at fixed settings
