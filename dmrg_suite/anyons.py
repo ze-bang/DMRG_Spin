@@ -31,6 +31,7 @@ Modular matrices. T_aa = e^{2 pi i (h_a - h_vacuum)} from the momentum polarizat
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass, field
@@ -47,6 +48,7 @@ from . import provenance, run, truncation
 from .backends import Schedule
 
 TWO_PI = 2 * np.pi
+log = logging.getLogger(__name__)      # progress lines (flux_ramp; dmrg_suite._log)
 
 
 class SuperpositionError(ValueError):
@@ -346,7 +348,9 @@ def flux_ramp(spec, psi, nphi=8, chi=256, phi_end=TWO_PI, sweeps=30, mixer=1e-5,
     state means something at phi = 0 mod 2 pi only (in between the state also carries the seam's gauge). Returns
     {"rows": [...], "psi": last state}; a row: ``phi``, ``E`` (per site), ``vn``, ``renyi2`` (column cut),
     ``sz_pumped`` (S^z moved across the cut since phi = 0: the Hall response, 0 in a time-reversal-invariant state),
-    ``overlap`` (modulus per unit cell with the state at phi = 0), and the run's ``dE_last`` and ``w``."""
+    ``overlap`` (modulus per unit cell with the state at phi = 0), and the run's ``dE_last`` and ``w``. Each step writes
+    an INFO line on the ``dmrg_suite`` logger when it is done (its iDMRG run writes one per sweep; ``dmrg_suite._log``
+    says how to show them)."""
     build = spec if callable(spec) else (lambda phi: M.with_flux(spec, phi))
     psi, start, rows = _complex(psi), None, []
     for k in range(nphi + 1):
@@ -364,6 +368,8 @@ def flux_ramp(spec, psi, nphi=8, chi=256, phi_end=TWO_PI, sweeps=30, mixer=1e-5,
                      "chi": int(max(psi.chi)), "w": last["max_discarded_weight"],
                      "dE_last": last["energy"] - prev["energy"] if prev else None, "n_sweeps": gs.extra["n_sweeps"]})
         rows[-1]["sz_pumped"] = rows[-1]["sz_left"] - rows[0]["sz_left"]
+        log.info("flux ramp step %d/%d: phi %.6f, E/site %.12f, chi %d, max discarded weight %.3e, %d sweeps, %.1f s",
+                 k, nphi, phi, gs.energy, rows[-1]["chi"], rows[-1]["w"], rows[-1]["n_sweeps"], gs.wall_s)
     return {"rows": rows, "psi": psi}
 
 

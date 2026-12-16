@@ -2,12 +2,16 @@ name: CI
 
 # Tier 0 (without the slow rows) and every example, on a fresh install from this tree. Two more jobs install one
 # engine each and check that the rows needing the other are skipped, not failed. Runs on pushes to main, on pull
-# requests and by hand; a newer run of the same ref cancels an older one.
+# requests, by hand, and once a week on main (the public repository only), so that a new release of a dependency
+# that breaks the package is noticed without a push; a newer run of the same ref cancels an older one. The three jobs
+# run side by side, each in about a quarter of an hour (timeout 30 minutes).
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"      # Mondays 06:17 UTC
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,6 +23,7 @@ permissions:
 jobs:
   tests:
     name: Tier 0 + examples (TeNPy, block2 and the optional packages, Python 3.12)
+    if: github.event_name != 'schedule' || github.repository == 'ze-bang/DMRG_Spin'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -55,6 +60,7 @@ jobs:
 
   one-engine:
     name: One engine (${{ matrix.extra }}, Python ${{ matrix.python }})
+    if: github.event_name != 'schedule' || github.repository == 'ze-bang/DMRG_Spin'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

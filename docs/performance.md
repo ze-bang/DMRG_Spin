@@ -22,6 +22,24 @@ judge a run:
 - In SU(2) mode (block2) chi counts multiplets: on a singlet ground state of a Heisenberg model, 512 multiplets reach
   the accuracy of several thousand U(1) states at a fraction of the cost.
 
+## Watching a long run
+
+A TeNPy run (finite DMRG, excited states, iDMRG, and the flux ramp of `anyons.flux_ramp`) writes progress lines on the
+`dmrg_suite` logger while it runs: one when it starts, one per finished sweep and one when it ends (one per flux step
+in a ramp). To see them, set the environment variable `DMRG_SUITE_LOG=info` (the lines go to stderr with a timestamp,
+each flushed at once), or configure logging at INFO in your driver (`logging.basicConfig(level=logging.INFO)`). In a
+batch job they show in the job's log as the run goes, so a pilot run gives the time per sweep at each bond dimension,
+and a run stopped by its time limit shows how far it got. A sweep line reads, for example,
+
+    2026-12-13 10:15:02,114 dmrg_suite.backends.tenpy_backend INFO tenpy iDMRG sweep 7/40: chi 1024, E/site -0.436112840117, dE -2.104e-06, max discarded weight 3.512e-06, S(bond 0) 2.418335, 812.4 s
+
+that is: the sweep and the most sweeps the schedule allows; the largest bond dimension; the energy (per site for
+iDMRG) and its change since the line before; the largest discarded weight of the sweep; the entanglement entropy at the
+middle bond (finite) or at the cut between unit cells (iDMRG); the wall seconds since the line before. iDMRG records
+`gs.sweeps` at its convergence checks (every `check_every` sweeps); those lines end in ", check" and carry the recorded
+values, the others TeNPy's estimate from that sweep. The lines change no number of a run. Unset, nothing is printed,
+as in earlier versions. block2 and the ITensors backends do not write these lines.
+
 ## Threads
 
 `threads=None` (the default) uses `OMP_NUM_THREADS` if it is set, else every CPU the process may run on (its affinity

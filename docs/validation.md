@@ -43,6 +43,15 @@ python -m dmrg_suite.tier2 compare --dmrg t2/dmrg --ed t2/ed --out t2/compare.js
 
 ## Last full run
 
+Version 1.2.1, a fresh install on PyPI wheels with Python 3.12, both engines, the `models` extra (spin_model 1.1.0)
+and the vendored correction-vector engine: the CI's tier-0 command passes (294 passed, 30 skipped), every test of
+tiers 0 and 1 passes (338 passed; the 66 skipped need Julia or a GPU; the long rows named above were left out), every
+example passes, and so do the vendored engine's own tests. The regression test of the 1.2.1 fix
+(`test_tenpy_finite_run_truncated_above_1e4_returns`) and the three tests of the progress lines pass on 1.2.1; run
+against a fresh install of 1.2.0, the regression test fails with TeNPy's `TenpyInconsistencyError` at the end of the
+run, the error 1.2.1 removes. 1.2.1 changes no number of a run that completes, so the other installs below were not
+repeated.
+
 Version 1.2.0, fresh installs: with both engines, the `models` extra (spin_model 1.1.0 from its GitHub archive) and
 the vendored correction-vector engine, every test of tiers 0 and 1 passes on PyPI wheels with Python 3.12 (334
 passed; the 66 skipped need Julia or a GPU; the long rows named above were left out), every example passes, and so do
@@ -54,11 +63,11 @@ other engine or an optional package skip and the rest pass (153 and 104 passed),
 names the install command. Spin_Suite 1.0's tier-0 cases for this library, run on a fresh install with the `models`
 extra: every case run that has an exact reference agrees with it (81 cases; none disagree or fail).
 
-The ITensors backend's tests need Julia and were not rerun for 1.2.0, whose only changes there are refusals made
-before Julia starts (one-site models, excited states). At 1.1.0, with Julia on the CPU and on an NVIDIA GPU, they and
-the finite-cylinder tests passed, none skipped (59 rows), and the time-evolution, finite-temperature and dynamics
-tests without their slow rows passed with Julia on the CPU (61 passed, the 2 GPU rows skipped there).
+The ITensors backend's tests need Julia and were not rerun for 1.2.0 or 1.2.1, whose only changes there are refusals
+made before Julia starts (1.2.0: one-site models, excited states). At 1.1.0, with Julia on the CPU and on an NVIDIA
+GPU, they and the finite-cylinder tests passed, none skipped (59 rows), and the time-evolution, finite-temperature and
+dynamics tests without their slow rows passed with Julia on the CPU (61 passed, the 2 GPU rows skipped there).
 
-Tier 2 was not rerun for 1.1.0 or 1.2.0, which change no ground-state numerics beyond block2's fixed default seed
-(1.1.0). At its last full run, on the development code that 1.1.0 merges, all 24 rows passed, with largest errors
+Tier 2 was not rerun for 1.1.0, 1.2.0 or 1.2.1, which change no ground-state numerics beyond block2's fixed default
+seed (1.1.0). At its last full run, on the development code that 1.1.0 merges, all 24 rows passed, with largest errors
 5.4e-12 in energy, 5.5e-12 in the gap and 3.4e-10 in <S^z_i S^z_j> (bars 1e-9, 2e-9, 1e-6).

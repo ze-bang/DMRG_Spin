@@ -53,6 +53,8 @@ run.check_excited(spec, backend, symmetry)   # the checks run.excited makes befo
 start from a previous `gs.psi`), `keep_state` (block2: keep the final MPS for a warm start) and `truncation` (a dict
 of `truncation.analyse` options: the energy extrapolated to zero discarded weight goes to
 `gs.extra["truncation"]`). An infinite spec (`"bc": "infinite"`) runs iDMRG on TeNPy; its `gs.energy` is per site.
+TeNPy runs write one progress line per finished sweep on the `dmrg_suite` logger; set `DMRG_SUITE_LOG=info` to print
+them to stderr ([performance.md](performance.md), "Watching a long run").
 
 `sector` is 2 S^z for U(1) and 2 S for SU(2). `measure` takes `"Sz"`, `"SzSz"`, `"string"` (TeNPy). A requested
 symmetry must be declared by the spec and true of its terms, and the backend must offer it; otherwise the call

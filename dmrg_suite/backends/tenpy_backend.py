@@ -25,6 +25,28 @@ the S^z sector of the start state DMRG would use, the whole space without symmet
 dimension is at most 2S + 1; ``extra["exact"]`` says so). An infinite spec with a 1-site unit cell is refused by
 ``check`` (double the cell). Earlier versions raised TeNPy's AssertionError in both cases.
 
+Truncation check. TeNPy 1.1 ends ``DMRGEngine.run()`` with a check that raises ``TenpyInconsistencyError`` when any
+bond of the last sweep discarded more than 1e-4 of the weight (its option ``max_trunc_err``), and the state and
+sweep record of the whole run are then lost. Finite runs (``ground_state``, ``excited``) and iDMRG pass
+``max_trunc_err=None``, which turns the error into TeNPy's ``TenpyInconsistencyWarning`` (a UserWarning): the run
+returns its truncated state, and each sweep's ``max_discarded_weight`` in ``gs.sweeps`` says how truncated it is. The
+option changes nothing else. Versions of this code up to 1.2.0 passed it on the iDMRG and time-evolution paths only,
+so a finite run whose last sweep discarded more than 1e-4 at some bond raised.
+
+Progress lines. Every DMRG run here (``ground_state`` finite and infinite, ``excited``) writes INFO lines on the logger
+``dmrg_suite.backends.tenpy_backend`` as it goes: one at the start (sites, MPO bond dimension, chi, sweeps, threads),
+one per finished sweep and one at the end (sweeps run, seconds, energy). A sweep line holds the sweep index (out of
+the most the schedule allows), the largest bond dimension, the energy (per site for iDMRG; with the model's constant
+and without the excited-state shift, as in ``gs.sweeps``), its change since the line before, the largest discarded
+weight of that sweep, the entanglement entropy TeNPy's sweep left at the middle bond (finite) or at the cut between
+unit cells (iDMRG; "n/a" if not computed yet), and the wall seconds since the line before (the first counts from the
+engine's set-up, so the lines add up to ``gs.wall_s``). On iDMRG a convergence check (every ``check_every`` sweeps;
+TeNPy's default 10) records ``gs.sweeps`` after the environment sweeps of the check: its line ("check") carries those
+values, and the lines in between TeNPy's energy estimate from the updates of that sweep alone. The lines only read the
+engine's records (``_LoggedEngine``) and change no number of a run. Python shows them where logging is configured at
+INFO, or with the environment variable ``DMRG_SUITE_LOG=info`` (``dmrg_suite._log``). TeNPy's own logger stays at
+WARNING: each run sets it, as before. Versions up to 1.2.0 wrote nothing while a run went.
+
 Excited-state trap. TeNPy's ``orthogonal_to`` keeps a state orthogonal to the earlier ones by projecting, at each local
 update, out of the local space V of the two optimised sites the projection of each earlier state onto V, normalised
 (``_wrap_ortho_eff_H``; TeNPy's Gram-Schmidt drops it only below norm 1e-14). Where an earlier state has no weight
@@ -43,6 +65,7 @@ code before the fix used TeNPy's engine as it is."""
 from __future__ import annotations
 
 import logging
+import time
 import warnings
 
 import numpy as np
@@ -58,20 +81,98 @@ AUTO_MAX_THREADS = 4      # the automatic thread count's ceiling (module docstri
 EXACT_MAX_N = 2           # finite chains up to this length are solved exactly (module docstring, "Short chains")
 ORTHO_DROP_TOL = 1e-6     # excited states: smallest local projection of an earlier state kept (module docstring)
 _ENGINES = {}
+log = logging.getLogger(__name__)      # progress lines (module docstring, "Progress lines")
+
+
+def _fmt(x, spec):
+    return "n/a" if x is None or not np.isfinite(x) else format(x, spec)
+
+
+def _logged_engine():
+    """TeNPy's TwoSiteDMRGEngine with the progress lines (module docstring, "Progress lines"). The added methods call
+    TeNPy's own and then only read the engine's records. Set ``log_tag``, ``log_offset`` (added to every energy) and
+    ``log_max`` (most sweeps) on an instance before ``run()``."""
+    if "logged" not in _ENGINES:
+        from tenpy.algorithms import dmrg
+
+        class _LoggedEngine(dmrg.TwoSiteDMRGEngine):
+            log_tag, log_offset, log_max = "tenpy DMRG", 0.0, None
+            _log_E = _log_t = None
+
+            def pre_run_initialize(self):
+                out = super().pre_run_initialize()
+                self._log_t, self._log_E = self.time0, None      # time0: TeNPy's clock, set at the engine's set-up
+                return out
+
+            def sweep(self, optimize=True, meas_E_trunc=False):
+                err = super().sweep(optimize, meas_E_trunc)
+                # an optimizing sweep that is not the last of a convergence check (iDMRG between checks; finite runs
+                # check after every sweep): TeNPy's estimate from this sweep's updates
+                if optimize and not meas_E_trunc and log.isEnabledFor(logging.INFO):
+                    self._log_sweep(self._sweep_energy(), float(err), int(np.max(self.psi.chi)), "")
+                return err
+
+            def status_update(self, iteration_start_time):
+                super().status_update(iteration_start_time)
+                if log.isEnabledFor(logging.INFO):    # after a convergence check: the values recorded in gs.sweeps
+                    st = self.sweep_stats
+                    self._log_sweep(float(np.real(st["E"][-1])), float(st["max_trunc_err"][-1]),
+                                    int(st["max_chi"][-1]), "" if self.finite else ", check")
+
+            def _sweep_energy(self):
+                Es, age = self.update_stats["E_total"], self.update_stats["age"]
+                if self.finite:
+                    return float(np.real(Es[-1])) if Es else np.nan
+                delta = min(1 + 2 * self.env.L, len(age))     # TeNPy's iDMRG estimate (DMRGEngine.run_iteration)
+                growth = age[-1] - age[-delta] if delta > 1 else 0
+                return float(np.real(Es[-1] - Es[-delta])) / growth if growth else np.nan
+
+            def _log_sweep(self, E, trunc, chi, note):
+                now = time.time()
+                dt, self._log_t = now - (self._log_t if self._log_t is not None else self.time0), now
+                E = E + self.log_offset
+                dE = E - self._log_E if self._log_E is not None else np.nan
+                self._log_E = E
+                b = self.psi.L // 2 if self.finite else 0
+                S = self._entropy_approx[b]
+                of = f"/{self.log_max}" if self.log_max else ""
+                log.info("%s sweep %d%s: chi %d, %s %s, dE %s, max discarded weight %s, S(bond %d) %s, %.1f s%s",
+                         self.log_tag, self.sweeps, of, chi, "E" if self.finite else "E/site", _fmt(E, ".12f"),
+                         _fmt(dE, "+.3e"), _fmt(trunc, ".3e"), b, _fmt(None if S is None else float(S), ".6f"),
+                         dt, note)
+
+        _ENGINES["logged"] = _LoggedEngine
+    return _ENGINES["logged"]
+
+
+def _log_start(tag, spec, M, chis, n, nthreads, blas):
+    if log.isEnabledFor(logging.INFO):
+        ch = f"{min(chis)}..{max(chis)}" if chis and min(chis) != max(chis) else (f"{chis[0]}" if chis else "n/a")
+        log.info("%s start: %d sites%s, MPO bond dimension %d, chi %s, at most %s sweeps, %s threads (BLAS %s)", tag,
+                 spec.N, " per unit cell" if spec.infinite else "", int(max(M.H_MPO.chi)), ch, n or "n/a", nthreads,
+                 blas)
+
+
+def _log_end(tag, eng, E, infinite):
+    """The end line: sweeps run, wall seconds since the engine's set-up (TeNPy's clean-up after the last sweep
+    included) and the energy returned."""
+    if log.isEnabledFor(logging.INFO):
+        log.info("%s done: %d sweeps, %.1f s, %s %s%s", tag, int(eng.sweeps), time.time() - eng.time0,
+                 "E/site" if infinite else "E", _fmt(E, ".12f"), " (stopped at max_hours)" if eng.shelve else "")
 
 
 def _dmrg_engine(orthogonal: bool):
-    """TeNPy's TwoSiteDMRGEngine; with ``orthogonal`` (excited states) a subclass that drops local projections of
-    the earlier states below ``ORTHO_DROP_TOL`` (module docstring, "Excited-state trap")."""
-    from tenpy.algorithms import dmrg
+    """TeNPy's TwoSiteDMRGEngine with the progress lines (``_logged_engine``); with ``orthogonal`` (excited states) a
+    subclass of it that drops local projections of the earlier states below ``ORTHO_DROP_TOL`` (module docstring,
+    "Excited-state trap")."""
     if not orthogonal:
-        return dmrg.TwoSiteDMRGEngine
+        return _logged_engine()
     if "ortho" not in _ENGINES:
         from tenpy.linalg import np_conserved as npc
         from tenpy.linalg.krylov_based import gram_schmidt
         from tenpy.linalg.sparse import OrthogonalNpcLinearOperator
 
-        class OrthoDropDMRGEngine(dmrg.TwoSiteDMRGEngine):
+        class OrthoDropDMRGEngine(_logged_engine()):
             ortho_dropped = 0      # local updates at which a projection was dropped
 
             def _wrap_ortho_eff_H(self):
@@ -376,16 +477,23 @@ class TenpyBackend:
                                    "disable_after": max(schedule.mixer_sweeps, 1)},
                   "max_sweeps": n - 1, "min_sweeps": n - 1, "max_E_err": 0.0, "max_S_err": 0.0,
                   "lanczos_params": {"E_tol": schedule.solver_tol},
+                  # TeNPy >= 1.1 raises at the end of run() when a bond of the last sweep discarded more than 1e-4,
+                  # losing the run; None turns that into a warning (module docstring, "Truncation check")
+                  "max_trunc_err": None,
                   # TeNPy re-activates the mixer at every chi_list entry by default, and chi_list has one per sweep:
                   # the mixer would never switch off (see the module docstring)
                   "chi_list_reactivates_mixer": False}
         if schedule.stop_after_s:
             params["max_hours"] = schedule.stop_after_s / 3600
         nthreads = resolve_threads(threads, auto_max=AUTO_MAX_THREADS)
+        tag = f"tenpy DMRG state {len(orthogonal_to)}" if orthogonal_to else "tenpy DMRG"
         with blas_threads(nthreads) as blas:
+            _log_start(tag, spec, M, list(schedule.chi), n, nthreads, blas)
             eng = _dmrg_engine(bool(orthogonal_to))(psi, M, params,
                                                     orthogonal_to=list(orthogonal_to) if orthogonal_to else None)
+            eng.log_tag, eng.log_offset, eng.log_max = tag, const - shift, n
             E, psi = eng.run()
+        _log_end(tag, eng, float(E) + const - shift, False)
         st = eng.sweep_stats
         t = st["time"]
         sweeps = [{"sweep": k + 1, "energy": float(st["E"][k]) + const - shift,
@@ -480,8 +588,8 @@ class TenpyBackend:
                                threads=None):
         """iDMRG (TeNPy TwoSiteDMRGEngine on an infinite MPS). Energy per site; one record per convergence check
         (every ``check_every`` sweeps). Schmidt states below the run's svd_min that TeNPy leaves in the state are
-        dropped at the end and canonical form restored (``extra["null_schmidt"]``: how many, at which cutoff)."""
-        from tenpy.algorithms import dmrg
+        dropped at the end and canonical form restored (``extra["null_schmidt"]``: how many, at which cutoff). One
+        progress line per sweep (module docstring, "Progress lines")."""
         logging.getLogger("tenpy").setLevel(logging.WARNING)
         self.check(spec, symmetry)
         np.random.seed(schedule.seed)
@@ -522,9 +630,16 @@ class TenpyBackend:
             if schedule.stop_after_s:
                 params["max_hours"] = schedule.stop_after_s / 3600
         nthreads = resolve_threads(threads, auto_max=AUTO_MAX_THREADS)
+        n_max = params.get("max_sweeps")
+        n_max = int(n_max) + 1 if n_max is not None else None       # TeNPy stops once sweeps > max_sweeps
+        chis = sorted(set((params.get("chi_list") or {}).values())) or \
+            [c for c in [dict(params.get("trunc_params") or {}).get("chi_max")] if c]
         with blas_threads(nthreads) as blas:
-            eng = dmrg.TwoSiteDMRGEngine(psi, M, params)
+            _log_start("tenpy iDMRG", spec, M, chis, n_max, nthreads, blas)
+            eng = _logged_engine()(psi, M, params)
+            eng.log_tag, eng.log_offset, eng.log_max = "tenpy iDMRG", const_site, n_max
             E, psi = eng.run()
+        _log_end("tenpy iDMRG", eng, float(np.real(E)) + const_site, True)
         # TeNPy can return Schmidt states far below svd_min (left by the mixer), on which the B tensors are arbitrary:
         # every transfer-matrix quantity is then garbage (infinite.drop_null_schmidt). Drop them, as the run's own
         # truncation would have (TeNPy's svd_min default 1e-14 when the options leave it unset).

@@ -4,6 +4,7 @@ line, and a 64-site chain from a Neel start. Rows that need an engine that is no
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -171,6 +172,146 @@ def test_tenpy_starts_in_the_requested_sector():
     gs, _, _ = run.ground_state(spec, "tenpy", Schedule(chi=[4], init=start, mixer=0.0), symmetry="U1:Sz",
                                 sector=6)
     assert abs(np.sum(gs.psi.expectation_value("Sz")) - 3.0) < 1e-9
+
+
+@needs("tenpy")
+def test_tenpy_finite_run_truncated_above_1e4_returns():
+    """Regression: a finite TeNPy run whose last sweep discards more than 1e-4 at some bond returns its truncated
+    state with TeNPy's TenpyInconsistencyWarning. Before the fix TeNPy 1.1 raised TenpyInconsistencyError at the end
+    of the run (its option ``max_trunc_err``, default 1e-4, which the iDMRG path already set to None) and the state
+    and sweep record were lost. Case: the Heisenberg model on a 3 x 4 square-lattice cylinder (3 open columns of 4
+    periodic rows, 12 sites) at chi 16; at chi 32 its last sweep discards 1.04e-4 (the reported case), at chi 16 more.
+    (A 12-site open chain at chi 8 discards only 4.5e-6 and does not reach the check.)"""
+    from tenpy.tools.misc import TenpyInconsistencyWarning
+    spec = M.j_xxz(L.build("square", 3, 4, "cylinder", nshells=1), (1.0,), 1.0)
+    E = ed.ground_state(spec, twoSz=0, k=2)
+    sch = chi_ramp(16, chi0=16, final_sweeps=4)
+    with pytest.warns(TenpyInconsistencyWarning, match="Maximum truncation error"):
+        gs, _, _ = run.ground_state(spec, "tenpy", sch, symmetry="U1:Sz", sector=0)
+    assert gs.sweeps[-1]["max_discarded_weight"] > 1e-4 and gs.sweeps[-1]["chi"] == 16
+    assert len(gs.sweeps) == len(sch.chi) and not gs.extra["stopped_early"]
+    assert E[0] - 1e-9 < gs.energy < E[0] + 0.05      # variational, a truncated state
+    assert max(gs.psi.chi) == 16
+    with pytest.warns(TenpyInconsistencyWarning, match="Maximum truncation error"):
+        states, _ = run.excited(spec, "tenpy", sch, symmetry="U1:Sz", sector=0, n_states=2)
+    assert len(states) == 2 and states[0].sweeps[-1]["max_discarded_weight"] > 1e-4
+    assert E[0] - 1e-9 < states[0].energy < states[1].energy < E[1] + 0.05
+
+
+_SWEEP_LINE = re.compile(r"(tenpy i?DMRG(?: state \d+)?) sweep (\d+)/(\d+): chi (\d+), (E|E/site) (\S+), dE (\S+), "
+                         r"max discarded weight (\S+), S\(bond (\d+)\) (\S+), ([\d.]+) s(, check)?$")
+
+
+def _progress(caplog):
+    recs = [r for r in caplog.records if r.name == "dmrg_suite.backends.tenpy_backend"]
+    return recs, [(r, _SWEEP_LINE.search(r.getMessage())) for r in recs if " sweep " in r.getMessage()]
+
+
+@pytest.fixture
+def no_env_log():
+    """The tests below read the lines through pytest's root handler: undo DMRG_SUITE_LOG if the session set it. (A
+    library without the switch, dmrg_suite 1.2.0 and earlier, has nothing to undo: its runs write no lines.)"""
+    try:
+        from dmrg_suite import _log
+    except ImportError:
+        yield
+        return
+    _log.configure_from_env("0")
+    yield
+    _log.configure_from_env()
+
+
+@needs("tenpy")
+def test_tenpy_finite_progress_line_per_sweep(caplog, no_env_log):
+    """Regression (a long run wrote nothing until it returned): a finite TeNPy run writes, on the dmrg_suite logger, a
+    start line, one INFO line per finished sweep, in order, and an end line; each sweep line carries that sweep's
+    index, bond dimension and energy as recorded in gs.sweeps, the change from the line before, its discarded weight
+    and the middle-bond entropy; the seconds add up to the run's wall time. Excited states write their own lines,
+    energies without the shift. TeNPy's own logger stays at WARNING."""
+    import logging
+    spec = M.j_xxz(L.chain(12), (1.0,), 1.0)
+    sch = chi_ramp(32, chi0=8, final_sweeps=3)
+    with caplog.at_level(logging.INFO, logger="dmrg_suite"):
+        gs, _, _ = run.ground_state(spec, "tenpy", sch, symmetry="U1:Sz", sector=0)
+    recs, lines = _progress(caplog)
+    assert recs, "the run wrote no progress line"
+    assert "tenpy DMRG start: 12 sites" in recs[0].getMessage() and "tenpy DMRG done: " in recs[-1].getMessage()
+    assert len(lines) == len(gs.sweeps) == len(sch.chi) and all(m for _, m in lines)
+    for k, ((_, m), row) in enumerate(zip(lines, gs.sweeps)):
+        assert m[1] == "tenpy DMRG" and int(m[2]) == row["sweep"] == k + 1 and int(m[3]) == len(sch.chi)
+        assert int(m[4]) == row["chi"] and m[5] == "E" and abs(float(m[6]) - row["energy"]) < 1e-11
+        assert abs(float(m[8]) - row["max_discarded_weight"]) <= 1e-3 * row["max_discarded_weight"] + 1e-300
+        assert int(m[9]) == 6 and 0 < float(m[10]) < 2 and m[12] is None
+        if k:
+            assert abs(float(m[7]) - (row["energy"] - gs.sweeps[k - 1]["energy"])) < 1e-11 + 1e-3 * abs(float(m[7]))
+    assert sorted(r.created for r in recs) == [r.created for r in recs]
+    assert abs(sum(float(m[11]) for _, m in lines) - gs.wall_s) < 0.05 * len(lines) + 0.5
+    assert logging.getLogger("tenpy").level == logging.WARNING
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="dmrg_suite"):
+        states, _ = run.excited(spec, "tenpy", sch, symmetry="U1:Sz", sector=0, n_states=2)
+    _, lines = _progress(caplog)
+    one = [m for _, m in lines if m[1] == "tenpy DMRG state 1"]
+    assert len(lines) == 2 * len(sch.chi) and len(one) == len(sch.chi)
+    assert abs(float(one[-1][6]) - states[1].energy) < 1e-11
+
+
+@needs("tenpy")
+def test_tenpy_idmrg_progress_line_per_sweep(caplog, no_env_log):
+    """Regression (a long run wrote nothing until it returned): iDMRG writes one INFO line per finished sweep, not
+    only per convergence check: here 12 sweeps checked every 3 give 12 lines, numbered 1 to 12; the lines of the 4
+    checks ("check") carry the energies per site recorded in gs.sweeps, the others TeNPy's estimate from that sweep."""
+    import logging
+    spec = M.xxz_chain_infinite(2)
+    sch = Schedule(chi=[16] * 6 + [32] * 6, mixer_sweeps=4, check_every=3)
+    with caplog.at_level(logging.INFO, logger="dmrg_suite"):
+        gs, _, _ = run.ground_state(spec, "tenpy", sch, symmetry="U1:Sz", sector=0)
+    recs, lines = _progress(caplog)
+    assert recs, "the run wrote no progress line"
+    assert "tenpy iDMRG start: 2 sites per unit cell" in recs[0].getMessage()
+    assert "tenpy iDMRG done: 12 sweeps" in recs[-1].getMessage()
+    assert all(m for _, m in lines) and [int(m[2]) for _, m in lines] == list(range(1, 13))
+    checks = [m for _, m in lines if m[12]]
+    assert [int(m[2]) for m in checks] == [row["sweep"] for row in gs.sweeps] == [3, 6, 9, 12]
+    for m, row in zip(checks, gs.sweeps):
+        assert m[5] == "E/site" and abs(float(m[6]) - row["energy"]) < 1e-11 and int(m[4]) == row["chi"]
+    e_bethe = 0.25 - np.log(2)
+    assert all(m[6] != "n/a" and abs(float(m[6]) - e_bethe) < 0.05 for _, m in lines[1:])
+    assert int(lines[-1][1][4]) == 32 and int(lines[-1][1][9]) == 0 and float(lines[-1][1][10]) > 0
+    assert abs(gs.energy - e_bethe) < 1e-2
+    assert sorted(r.created for r in recs) == [r.created for r in recs]
+    assert logging.getLogger("tenpy").level == logging.WARNING
+
+
+def test_dmrg_suite_log_switch(capsys):
+    """DMRG_SUITE_LOG=info: importing dmrg_suite attaches one handler that writes the progress lines to stderr with a
+    timestamp (not passed on to the root logger, so they are not printed twice); "0" removes it and restores the
+    logger; a value not understood warns and attaches nothing; unset attaches nothing."""
+    import logging
+    from dmrg_suite import _log
+    lg = logging.getLogger("dmrg_suite")
+    mine = lambda: [h for h in lg.handlers if h.get_name() == _log._HANDLER]
+    try:
+        h = _log.configure_from_env("info")
+        assert mine() == [h] and lg.level == logging.INFO and not lg.propagate
+        h2 = _log.configure_from_env("1")
+        assert mine() == [h2] and h2 is not h
+        logging.getLogger("dmrg_suite.backends.tenpy_backend").info("probe line %d", 7)
+        assert re.search(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+ dmrg_suite.backends.tenpy_backend INFO probe line 7$",
+                         capsys.readouterr().err, re.M)
+    finally:
+        assert _log.configure_from_env("0") is None
+    assert mine() == [] and lg.propagate and lg.level == logging.NOTSET
+    with pytest.warns(UserWarning, match="DMRG_SUITE_LOG"):
+        assert _log.configure_from_env("loud") is None
+    assert mine() == []
+    code = "import logging, dmrg_suite; logging.getLogger('dmrg_suite.x').info('hello %d', 3); print('ok')"
+    env = {k: v for k, v in os.environ.items() if k != _log.ENV}
+    out = subprocess.run([sys.executable, "-c", code], env={**env, _log.ENV: "info"}, capture_output=True, text=True,
+                         timeout=120)
+    assert out.returncode == 0 and out.stdout.strip() == "ok" and "dmrg_suite.x INFO hello 3" in out.stderr
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0 and out.stdout.strip() == "ok" and "hello" not in out.stderr
 
 
 @needs("block2")

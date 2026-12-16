@@ -33,6 +33,11 @@ These matter if you drive the engines directly; through this library they are ha
   per sweep the mixer would never switch off (energies at a given chi stay above the converged value, e.g. 9e-9 on an
   18-site cylinder at exact chi, and discarded weights are inflated). The library passes False;
   `extra["mixer_on_at_end"]` records the mixer's state at the end of a run.
+- TeNPy 1.1 ends a DMRG run with a check that raises `TenpyInconsistencyError` when a bond of the last sweep discarded
+  more than 1e-4 of the weight (its option `max_trunc_err`), and the whole run is lost. The library passes
+  `max_trunc_err=None` to every TeNPy DMRG and time-evolution engine (finite, excited states, iDMRG, TDVP, MPO
+  evolution), so such a run returns its truncated state with TeNPy's `TenpyInconsistencyWarning`;
+  `max_discarded_weight` in each record of `gs.sweeps` says how truncated it is.
 - TeNPy's `orthogonal_to` (excited states) projects, at each two-site update, the normalised local projection of
   every earlier state out of the local space; its Gram-Schmidt keeps a projection down to norm 1e-14. Where an
   earlier state has no weight in the local space (with the mixer off and the bond bases shrunk to the state's own),

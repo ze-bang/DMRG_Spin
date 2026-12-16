@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.2.1 (2026-12-15)
+
+A bug-fix release. Up to 1.2.0, a finite TeNPy run (`run.ground_state` or `run.excited` on a finite spec with the
+TeNPy engine) whose last sweep discarded more than 1e-4 of the weight at some bond raised `TenpyInconsistencyError`
+when it finished, and the state and sweep record of the whole run were lost. Such a run now returns its truncated
+state with a warning. No number of a run that completed before changes: the fix only turns that final error into a
+warning, and the progress lines below only read the engine's records. TeNPy runs also report their progress while they
+run, and the public test workflow now also runs once a week, so that a new release of a dependency that breaks the
+package is noticed.
+
+- TeNPy finite DMRG (`run.ground_state` and `run.excited` on a finite spec) no longer raises
+  `TenpyInconsistencyError` at the end of a run whose last sweep discarded more than 1e-4 at some bond: the run
+  returns its truncated state with TeNPy's `TenpyInconsistencyWarning`, as iDMRG and time evolution already did
+  (the backend now passes `max_trunc_err=None` there too). Up to 1.2.0 such a run was lost. Each sweep's
+  `max_discarded_weight` in `gs.sweeps` says how truncated the state is. Regression test
+  `tests/test_tier0.py::test_tenpy_finite_run_truncated_above_1e4_returns`. Results of every call that completed
+  before are unchanged.
+- TeNPy runs now say how far they are while they run: finite DMRG, excited states and iDMRG (`run.ground_state`,
+  `run.excited`) write one INFO line per finished sweep on the `dmrg_suite` logger (sweep, bond dimension, energy and
+  its change, largest discarded weight, entanglement entropy at the middle bond or the cell boundary, seconds), plus a
+  start and an end line, and `anyons.flux_ramp` one line per flux step. Set `DMRG_SUITE_LOG=info` to print them to
+  stderr, or configure logging at INFO. Unset, nothing is printed, as before. Up to 1.2.0 a run wrote nothing until it
+  returned. No number of a run changes. Regression tests `tests/test_tier0.py::test_tenpy_finite_progress_line_per_sweep`,
+  `test_tenpy_idmrg_progress_line_per_sweep` and `test_dmrg_suite_log_switch`.
+- The test workflow (`.github/workflows/ci.yml`) also runs every Monday on the public repository's main branch, with
+  the newest releases of its dependencies (spin_model stays pinned), so that a dependency that breaks the package is
+  noticed without a push. It is the same job set as on a push (tier 0 without the slow rows and the examples, with
+  both engines and with each engine alone), about a quarter of an hour. It can also be started by hand, as before.
+
 ## 1.2.0 (2026-12-10)
 
 This release adds the `support/1` answer (which tasks the library can run on a model file, with which engine, and
