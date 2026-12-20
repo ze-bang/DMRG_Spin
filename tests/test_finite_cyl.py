@@ -331,9 +331,10 @@ def test_bfg_ends_choose_the_sector_and_the_pin_outweighs_them(Ly, Lx):
     """The open ends of a BFG kagome cylinder favour W = +1 by Delta (campaign t5-fincyl2: a W = -1 run pinned with
     mu = 1 at Delta = 20 ended in W = +1 on every cut, the pinned ones too): every partial hexagon of the ends holds an
     even number of sites, the W = +1 hexagon-rule start has no charged partial hexagon and the W = -1 start one at
-    each end (S^z = +-1), so their Ising energies differ by Delta (the minimum over every end configuration:
-    ``ledger/fincyl_end_split.py``). ``pin_sector`` defaults to mu = Delta for BFG (a sector flip then costs 4 mu =
-    4 Delta) and warns when 4 mu <= Delta."""
+    each end (S^z = +-1), so their Ising energies differ by Delta (the minimum over every configuration of the end
+    columns: an exhaustive search on the 8 x 4 and 6 x 4 cylinders at Delta = 20 and the 12 x 4 cylinder at
+    Delta = 10). ``pin_sector`` defaults to mu = Delta for BFG (a sector flip then costs 4 mu = 4 Delta) and warns
+    when 4 mu <= Delta."""
     Delta = 20.0
     lat = L.kagome(Lx, Ly, "cylinder", nshells=1)
     spec = M.bfg_kagome(lat, J=1.0, Delta=Delta)

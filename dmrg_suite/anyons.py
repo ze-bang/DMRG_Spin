@@ -155,7 +155,7 @@ def _symmetry(spec):
 
 
 def solve(spec, label, chi, start="neel", psi0=None, sweeps=40, mixer=1e-5, measure=True, prepare=None,
-          **schedule) -> Sector:
+          engine="tenpy", engine_options=None, **schedule) -> Sector:
     """One sector: iDMRG at each bond dimension of ``chi`` in turn (increasing; each continues the previous state), the
     column-cut entropies and the loops (``loops``) at each, then (``measure``) purity and momentum polarization of the
     last state. ``sweeps``: sweeps per chi, the mixer on for the first half of them at the first chi and for a quarter
@@ -166,7 +166,12 @@ def solve(spec, label, chi, start="neel", psi0=None, sweeps=40, mixer=1e-5, meas
     every recorded stage then continues its state under ``spec`` (the preparation is in ``stages[0]["prepared"]``).
     The first chi must already hold the state: released at a chi below what the bonds inside a column need, iDMRG left
     the sector (toric code with a field 0.1 on every edge at Ly = 5 in a 2-column cell: <W_x> fell from -1 to 1e-5 at
-    chi 32, with or without the mixer, then took either sign at chi 64; a toric code needs about 2^(Ly+1))."""
+    chi 32, with or without the mixer, then took either sign at chi 64; a toric code needs about 2^(Ly+1)).
+
+    ``engine``: "tenpy" (TeNPy's iDMRG on the CPU, the default) or "itensors-gpu" / "itensors" (``infinite_gpu``: the
+    same iDMRG on a GPU / on the CPU through ITensors; the states are TeNPy iMPS either way); ``engine_options``:
+    keywords of ``infinite_gpu.ground_state`` (``options``, ``checkpoint``, ``threads``, ...). On the ITensors engines
+    a stage's run records one row per sweep (``infinite_gpu``)."""
     lat = spec.lattice
     cs = lat["sites_per_column"]
     lp = loops(spec)
@@ -174,7 +179,8 @@ def solve(spec, label, chi, start="neel", psi0=None, sweeps=40, mixer=1e-5, meas
     if prepare is not None:
         if psi0 is not None:
             raise ValueError("solve: prepare and psi0 exclude each other")
-        p = solve(prepare, label, list(chi)[:1], start=start, sweeps=sweeps, mixer=mixer, measure=False, **schedule)
+        p = solve(prepare, label, list(chi)[:1], start=start, sweeps=sweeps, mixer=mixer, measure=False, engine=engine,
+                  engine_options=engine_options, **schedule)
         psi0 = p.psi
         prep = {"model": prepare.name, "model_hash": prepare.hash(), "chi": int(chi[0]), "E": p.stages[0]["E"],
                 "loops": p.stages[0].get("loops"), "vn": p.stages[0]["vn"]}
@@ -185,17 +191,20 @@ def solve(spec, label, chi, start="neel", psi0=None, sweeps=40, mixer=1e-5, meas
         sch = Schedule(chi=[int(c)] * sweeps, mixer=mixer, mixer_sweeps=sweeps // (2 if cold else 4), init=start, **kw)
         t0 = time.time()
         retry = None
-        try:
-            gs, _, _ = run.ground_state(spec, "tenpy", sch, symmetry=_symmetry(spec), psi0=psi)
-        except ValueError as err:
-            # TeNPy's Lanczos stops when the two-site guess has zero norm, which a cold iDMRG start can produce (toric
-            # code at odd Ly): retry once with a 100 x stronger mixer (it can move the state to another sector, which
-            # the loop check then reports)
-            if "Norm of self.psi0 too small" not in str(err):
-                raise
-            retry = {"error": str(err), "mixer": 100 * mixer}
-            sch = Schedule(**{**sch.to_dict(), "mixer": 100 * mixer})
-            gs, _, _ = run.ground_state(spec, "tenpy", sch, symmetry=_symmetry(spec), psi0=psi)
+        if engine != "tenpy":
+            gs = _ground_other(engine, engine_options, spec, sch, psi)
+        else:
+            try:
+                gs, _, _ = run.ground_state(spec, "tenpy", sch, symmetry=_symmetry(spec), psi0=psi)
+            except ValueError as err:
+                # TeNPy's Lanczos stops when the two-site guess has zero norm, which a cold iDMRG start can produce
+                # (toric code at odd Ly): retry once with a 100 x stronger mixer (it can move the state to another
+                # sector, which the loop check then reports)
+                if "Norm of self.psi0 too small" not in str(err):
+                    raise
+                retry = {"error": str(err), "mixer": 100 * mixer}
+                sch = Schedule(**{**sch.to_dict(), "mixer": 100 * mixer})
+                gs, _, _ = run.ground_state(spec, "tenpy", sch, symmetry=_symmetry(spec), psi0=psi)
         psi = gs.psi
         first = psi if k == 0 else first
         last, prev = gs.sweeps[-1], gs.sweeps[-2] if len(gs.sweeps) > 1 else None
@@ -214,6 +223,15 @@ def solve(spec, label, chi, start="neel", psi0=None, sweeps=40, mixer=1e-5, meas
     if measure:
         _measure(sec)
     return sec
+
+
+def _ground_other(engine, engine_options, spec, sch, psi):
+    """One chi stage on an ITensors engine (``infinite_gpu``)."""
+    if engine not in ("itensors-gpu", "itensors"):
+        raise ValueError(f"engine must be 'tenpy', 'itensors-gpu' or 'itensors', not {engine!r}")
+    from . import infinite_gpu
+    return infinite_gpu.ground_state(spec, sch, symmetry=_symmetry(spec), psi0=psi,
+                                     device="gpu" if engine == "itensors-gpu" else "cpu", **(engine_options or {}))
 
 
 def loops(spec) -> list:
@@ -341,7 +359,8 @@ def _complex(psi):
     return psi
 
 
-def flux_ramp(spec, psi, nphi=8, chi=256, phi_end=TWO_PI, sweeps=30, mixer=1e-5, **schedule) -> dict:
+def flux_ramp(spec, psi, nphi=8, chi=256, phi_end=TWO_PI, sweeps=30, mixer=1e-5, engine="tenpy", engine_options=None,
+              **schedule) -> dict:
     """Adiabatic flux insertion: from the ground state ``psi`` at flux 0, iDMRG at phi = phi_end k / nphi, k = 0 ...
     nphi, each started from the state before. ``spec``: an infinite cylinder that ``model.with_flux`` knows, or a
     function phi -> spec. The flux sits on the bonds that cross a seam, so H(2 pi) = H(0) and the overlap with the start
@@ -350,7 +369,7 @@ def flux_ramp(spec, psi, nphi=8, chi=256, phi_end=TWO_PI, sweeps=30, mixer=1e-5,
     ``sz_pumped`` (S^z moved across the cut since phi = 0: the Hall response, 0 in a time-reversal-invariant state),
     ``overlap`` (modulus per unit cell with the state at phi = 0), and the run's ``dE_last`` and ``w``. Each step writes
     an INFO line on the ``dmrg_suite`` logger when it is done (its iDMRG run writes one per sweep; ``dmrg_suite._log``
-    says how to show them)."""
+    says how to show them). ``engine``, ``engine_options``: as in ``solve`` (the steps on a GPU: "itensors-gpu")."""
     build = spec if callable(spec) else (lambda phi: M.with_flux(spec, phi))
     psi, start, rows = _complex(psi), None, []
     for k in range(nphi + 1):
@@ -358,7 +377,10 @@ def flux_ramp(spec, psi, nphi=8, chi=256, phi_end=TWO_PI, sweeps=30, mixer=1e-5,
         sp = build(phi)
         kw = {"cutoff": 1e-10, "degeneracy_tol": 1e-8, **schedule}
         sch = Schedule(chi=[int(chi)] * sweeps, mixer=mixer, mixer_sweeps=sweeps // 3, **kw)
-        gs, _, _ = run.ground_state(sp, "tenpy", sch, symmetry=_symmetry(sp), psi0=psi)
+        if engine != "tenpy":
+            gs = _ground_other(engine, engine_options, sp, sch, psi)
+        else:
+            gs, _, _ = run.ground_state(sp, "tenpy", sch, symmetry=_symmetry(sp), psi0=psi)
         psi = gs.psi
         if start is None:
             start = psi.copy()

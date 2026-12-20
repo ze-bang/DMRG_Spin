@@ -1,5 +1,4 @@
-"""Command line: ``dmrg run <config.toml>``, ``dmrg spec-check <model.json>``, ``dmrg support <model.json>``,
-``dmrg validate <tier>``.
+"""Command line: ``dmrg run <config.toml>``, ``dmrg spec-check <model.json>``, ``dmrg support <model.json>``.
 
 ``dmrg run --help`` lists every config key with its default; a config with an unknown key is refused, with the
 closest known key suggested.
@@ -9,12 +8,11 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
-from . import lattice, run
+from . import _removed, lattice, run
 from .backends import BACKENDS, chi_ramp
 from .model import ModelSpec, check_symmetry, j_xxz
 
@@ -147,6 +145,11 @@ def cmd_run(path, allow_dirty=False, threads=None):
             "suite_version": rec["suite_version"], "out": rc["out"]}
 
 
+# Subcommands removed in 2.0.0, refused with what to use instead (dmrg_suite/_removed.py).
+_REMOVED = {"validate": "python -m pytest -m tier0 tests, from a source checkout (-m tier1, or -m \"tier0 or tier1\" "
+                        "for both)"}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="dmrg", description="DMRG for quantum spin lattice models over TeNPy and block2.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -171,10 +174,9 @@ def main(argv=None):
     u.add_argument("model", help="model file (spin_model/1, or dmrg_suite.model/1)")
     u.add_argument("--cluster", help="spin_model/1 lattice-form files only: a cluster (JSON) replacing the file's, e.g. "
                                      "'{\"L\": [2], \"bc\": \"infinite\"}'")
-    v = sub.add_parser("validate", help="run the test tiers (needs a source checkout with tests/)",
-                       description="tier0: unit and spec tests (minutes); tier1: exact results (minutes on 8 "
-                                   "threads); all: both.")
-    v.add_argument("tier", choices=["tier0", "tier1", "all"])
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in _REMOVED:
+        p.error(f"dmrg {argv[0]} was removed in dmrg_suite {_removed.SINCE}; instead: {_REMOVED[argv[0]]}")
     a = p.parse_args(argv)
 
     if a.cmd == "run":
@@ -198,13 +200,6 @@ def main(argv=None):
     elif a.cmd == "support":
         from .spinmodel import support_answer
         print(json.dumps(support_answer(a.model, json.loads(a.cluster) if a.cluster else None), indent=1))
-    elif a.cmd == "validate":
-        marks = {"tier0": "tier0", "tier1": "tier1", "all": "tier0 or tier1"}[a.tier]
-        tests = Path(__file__).resolve().parent.parent / "tests"
-        if not tests.is_dir():
-            sys.exit("dmrg validate: the tests are not installed with the package; run it from a source checkout "
-                     "(pip install -e \".[tenpy,block2,test]\"), or there: python -m pytest -m tier0 tests")
-        sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", "-m", marks, str(tests)]))
 
 
 if __name__ == "__main__":

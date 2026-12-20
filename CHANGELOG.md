@@ -1,5 +1,61 @@
 # Changelog
 
+## 2.0.0 (2026-12-20)
+
+- **Removed; the next release is 2.0.0.** Names, keywords and a command that nothing used. Each now stops with what
+  to use instead (`dmrg_suite/_removed.py`, tests `tests/test_removed.py`). No number changes.
+  - `backends.Timer`: time the block with `time.perf_counter()`.
+  - `backends.block2_backend.loaded_libgomp`: `loaded_openmp`, the same function under its current name.
+  - `backends.itensors_backend.close_sessions`: nothing; each Julia session closes itself when Python exits.
+  - `spinmodel.SUPPORT`: `spinmodel.support(spec)` (each backend's verdict on a model, with its reason) and the table
+    of what each backend takes in `docs/features.md`.
+  - `dynamics.QFI.entanglement_depth`: read the depth from `QFI.f_Q`: f_Q > m means at least (m + 1)-partite
+    entanglement. The property gave floor(f_Q), one too low whenever f_Q is not an integer.
+  - `tier2.OPTIONAL`: the optional row is `chain_24_J2`, named with `--only`.
+  - `dmrg validate tier0|tier1|all`: `python -m pytest -m tier0 tests` from a source checkout (`-m tier1`, or
+    `-m "tier0 or tier1"` for both); `dmrg run`, `spec-check` and `support` stay.
+  - `infinite_gpu.ground_state(workdir=)`: set `DMRG_SUITE_SCRATCH` to the folder.
+    `infinite_gpu.ground_state(keep_files=)`: `out=` keeps the result iMPS; the problem file is always removed.
+  - `finite_cyl.load_mps(canonical=)`: nothing; the state is always put in canonical form, as by default before.
+
+- `infinite_gpu`: a warm start (`psi0`) now begins from the environments' fixed point under the transfer matrix, as
+  TeNPy begins every infinite run (TeNPy's `MPOEnvironment`, computed on the CPU; the problem
+  file carries them to Julia), then runs its `start_env` sweeps (default 1) as before. Before, a warm start's
+  environments were one unit cell deep, and the first updates moved a converged state far from itself, even at its
+  own chi with the mixer off (Heisenberg chain at chi 16: overlap per cell 0.987 with itself after 4 sweeps, energy
+  5e-5 per site above; spin-1 chain at chi 32: 3.7e-5 above; a kagome cylinder state lost about half its overlap per
+  cell). Now both stay (overlap above 1 - 1e-6) and every sweep after the first equals TeNPy's continuation to 1e-8
+  per site. `gs.extra["start_envs"]` says which start a run had ("fixed point", "boundary" for a product start,
+  "checkpoint" for `resume`). Product starts and resumed runs are unchanged. Changes the numbers of every warm start on
+  this route, `anyons.solve` and `anyons.flux_ramp` stages after the first on `engine="itensors-gpu"` / `"itensors"`
+  included. Tests `tests/test_infinite_gpu.py`.
+
+- Finite runs that settle each bond dimension (hard 3D clusters, where the discarded weight misleads), finite MPS on
+  block2 and the itensors backends: `Schedule.stage_E_tol` (a chi stage ends once its energy changed by at most this
+  in two sweeps in a row without the mixer; the run goes on with the next stage) and `Schedule.stage_mixer_sweeps`
+  (the mixer on at the start of every stage), with one record per stage in `gs.extra["stages"]`; block2
+  `measure=("variance",)` (the variance and <H> of the kept state at the end of every chi stage; up to 1.2.1 block2
+  measured nothing); random starts with U(1) on itensors and itensors-gpu (`init="random"`; up to 1.2.1 refused).
+  TeNPy refuses the stage options. Runs that use none of the new options give the same numbers and records as before.
+  Tests `tests/test_converged.py`.
+
+- Infinite cylinders on a GPU: `dmrg_suite.infinite_gpu.ground_state(spec, schedule, device="gpu")` runs two-site
+  iDMRG through ITensors (Julia verb `idmrg`), on a GPU or on the CPU (`device="cpu"`). It is TeNPy's iDMRG ported:
+  the same sweep schedule, environments, energy-per-site estimate, density-matrix mixer, truncation rule (chi,
+  `cutoff`, `degeneracy_tol`, trunc_cut) and canonical-form test. The Hamiltonian is TeNPy's infinite MPO of the spec,
+  handed over with its U(1) charges and each MPO bond sorted by charge; the state comes back as a TeNPy iMPS, so
+  `anyons.Sector`, `entropies`, `purity`, the momentum polarization and `rotation_overlaps` take it as they take a
+  TeNPy one. Starts from a product state or from a real or complex TeNPy iMPS (warm start); one log line per sweep
+  (`DMRG_SUITE_LOG=info`); a checkpoint rewritten every sweep and `resume=True`; `options={"offload_envs": True}` keeps
+  the environments in host memory between uses (needed for the largest complex states). `anyons.solve` and
+  `anyons.flux_ramp` take `engine="itensors-gpu"` (or `"itensors"`) and `engine_options`; the default engine stays
+  `"tenpy"`. Limits: unit cells of 3 or more sites; one U(1) charge or none. Against TeNPy at the same chi: toric code
+  on a circumference-4 cylinder in a field, four sectors, energies per site to 1e-12 and topological spins exact; XXZ
+  cylinder to 7e-13 per site; the kagome BFG cylinder of circumference 6 at chi 512 to 2.2e-7 per site. On one 80 GB
+  H100 the 36-site BFG cell of circumference 6 at chi 4096 holds 43 GiB of state and environments (real, 749 s per
+  sweep) and runs complex with `offload_envs` (1193 s per sweep). No existing default or number changes. Tests
+  `tests/test_infinite_gpu.py`.
+
 ## 1.2.1 (2026-12-15)
 
 A bug-fix release. Up to 1.2.0, a finite TeNPy run (`run.ground_state` or `run.excited` on a finite spec with the

@@ -34,6 +34,13 @@ environments once and runs the schedule on it one sweep at a time (setting that 
 solver tolerance, then ``DMRG.solve(2, ...)``), so wall times are per sweep and the environments are not rebuilt
 between sweeps (calling ``DMRGDriver.dmrg`` once per sweep rebuilds them every time).
 
+Chi stages and the variance. The schedule runs stage by stage (``Schedule``: ``stage_E_tol`` ends a stage early,
+``stage_mixer_sweeps`` puts the noise on at the start of each). With ``stage_variance`` (``run.ground_state`` sets it
+for ``measure=("variance",)``) every stage ends with the kept state's norm, <H> and <H^2>, the last with H stacked on
+itself (``DMRGDriver.expectation(ket, mpo, ket, stacked_mpo=mpo)``, no truncation), each on a copy of the MPS (block2
+copies a two-site MPS before measuring), so the run goes on from the same state. The stacked operator's environments
+need about the MPO bond dimension times more memory than the DMRG's: raise ``DMRG_SUITE_B2_MEM_GB`` for large chi.
+
 Excited states. State k is the DMRG ground state of H + w sum_{j<k} |psi_j><psi_j|. That is the next level only if
 the weight w exceeds E_k - E_0; otherwise the penalised H has a state of the levels below (at E_0 + w) at or under
 E_k, and the run returns that state or a mix with it, whose <H> lies between E_0 and E_k (the Heisenberg dimer in a
@@ -58,10 +65,12 @@ from importlib import metadata
 
 import numpy as np
 
+from .. import _removed
 from ..model import ModelSpec, canonical_terms, heisenberg_pairs, merged_site_ops, sector_states
-from . import GroundState, Schedule, Unsupported, resolve_threads
+from . import (GroundState, Schedule, Unsupported, mixer_on, resolve_threads, stage_bounds, stage_converged,
+               stage_record)
 
-CAPS = {"ground_state": {"U1:Sz", "SU2"}, "S": {0.5}, "measure": set()}
+CAPS = {"ground_state": {"U1:Sz", "SU2"}, "S": {0.5}, "measure": {"variance"}}
 LETTER = {"Sz": "Z", "Sp": "P", "Sm": "M"}
 WEIGHT_MARGIN = 0.2     # excited state k is certified when its penalised energy lies >= 0.2 w below E_0 + w
 WEIGHT_DOUBLINGS = 6    # the default weight is doubled at most this often per state (up to 64 x the first)
@@ -175,9 +184,6 @@ def openmp_state(lib):
             "dynamic": lib.omp_get_dynamic()}
 
 
-loaded_libgomp = loaded_openmp      # the name before Intel and LLVM runtimes were covered
-
-
 @contextlib.contextmanager
 def openmp_restored():
     """Every OpenMP runtime loaded on entry gets its max-active-levels, thread count and dynamic flag back on exit:
@@ -267,12 +273,15 @@ class Block2Backend:
             raise Unsupported("block2: several factors on one site (reduce them in the spec, or run on tenpy)")
 
     def ground_state(self, spec: ModelSpec, schedule: Schedule, symmetry="U1:Sz", sector=0, threads=None,
-                     psi0=None, keep_state=False):
+                     psi0=None, keep_state=False, stage_variance=False):
         """``psi0`` (a ``Block2State`` of the same N, symmetry and sector, from a run with ``keep_state``): start from
         a copy of that MPS instead of a random one (warm start; the schedule's first chi truncates it).
         ``keep_state``: keep the final MPS on disk and return it as ``gs.psi`` (a ``Block2State``; the caller
-        removes it with ``discard()``). Without either, the run starts from a random MPS and keeps nothing."""
-        return self._run(spec, schedule, symmetry, sector, threads, psi0=psi0, keep_state=keep_state)[0]
+        removes it with ``discard()``). Without either, the run starts from a random MPS and keeps nothing.
+        ``stage_variance``: at the end of every chi stage, <H> and <H^2> - <H>^2 of the kept state go into the stage
+        rows (``extra["stages"]``; module docstring); ``measure(gs, ["variance"])`` returns the last."""
+        return self._run(spec, schedule, symmetry, sector, threads, psi0=psi0, keep_state=keep_state,
+                         stage_variance=stage_variance)[0]
 
     def excited(self, spec: ModelSpec, schedule: Schedule, symmetry="U1:Sz", sector=0, n_states=2, threads=None,
                 weight=None):
@@ -303,10 +312,13 @@ class Block2Backend:
         self.check(spec, symmetry)
 
     def _run(self, spec: ModelSpec, schedule: Schedule, symmetry, sector, threads, psi0=None, keep_state=False,
-             n_states=1, weight=None, n_run=None):
+             n_states=1, weight=None, n_run=None, stage_variance=False):
         """``n_states`` > 1: excited states (``excited``), of which the first ``n_run`` (default all) are run."""
         from pyblock2.driver.core import DMRGDriver, MPOAlgorithmTypes, SymmetryTypes
         self.check(spec, symmetry)
+        schedule.check_stages()
+        if stage_variance and n_states > 1:
+            raise Unsupported("block2: the variance is measured for ground states (one state)")
         su2 = symmetry == "SU2"
         terms, const = canonical_terms(spec)
         if any(abs(np.imag(c)) > 1e-15 for c, _ in terms):
@@ -356,7 +368,16 @@ class Block2Backend:
                     ket = drv.copy_mps(drv.load_mps(psi0.tag), "KET")
                 else:
                     ket = drv.get_random_mps(tag="KET", bond_dim=min(schedule.chi[0], 16), nroots=1)
-                impo = drv.get_identity_mpo() if n_states > 1 else None
+                impo = drv.get_identity_mpo() if n_states > 1 or stage_variance else None
+
+                def kept_state(k):
+                    """Norm, <H> (constant included) and <H^2> - <H>^2 of MPS ``k`` as it stands."""
+                    t0 = time.time()
+                    nrm = float(np.real(drv.expectation(k, impo, k)))
+                    e = float(np.real(drv.expectation(k, mpo, k))) / nrm
+                    e2 = float(np.real(drv.expectation(k, mpo, k, stacked_mpo=mpo))) / nrm
+                    return {"E": e + float(np.real(const)), "variance": e2 - e * e, "norm": nrm,
+                            "var_wall_s": time.time() - t0}
                 kets, norms = [], []
                 w_auto = None       # the default weight: set after state 0, doubled when a state fails the check
                 for k in range(n_states if n_run is None else n_run):
@@ -372,7 +393,8 @@ class Block2Backend:
                         else:
                             w = w_auto = w_auto if w_auto is not None else max(1.0, abs(results[0].energy) / 2)
                         proj = {"proj_mpss": kets, "proj_weights": [float(w)] * len(kets)} if kets else {}
-                        sweeps, t_try, stopped = self._sweeps(drv, mpo, ket, schedule, const, proj)
+                        sweeps, t_try, stopped, stages = self._sweeps(
+                            drv, mpo, ket, schedule, const, proj, kept_state if stage_variance else None)
                         t_all += t_try
                         if k == 0:
                             break
@@ -386,6 +408,8 @@ class Block2Backend:
                     extra = {"stopped_early": stopped, "schedule": schedule.to_dict(),
                              "chi_unit": "SU(2) multiplets" if su2 else "states", "threads": threads,
                              "flexiblas": blas, "openmp": omp}
+                    if stages is not None:
+                        extra["stages"] = stages
                     energy = sweeps[-1]["energy"]
                     if n_states > 1:
                         nrm = float(np.real(drv.expectation(ket, impo, ket)))
@@ -424,53 +448,107 @@ class Block2Backend:
         return results
 
     @staticmethod
-    def _sweeps(drv, mpo, ket, schedule, const, proj):
-        """Run the schedule on ``ket``; returns (sweep records, total sweep time, stopped by the wall budget).
+    def _sweeps(drv, mpo, ket, schedule, const, proj, kept_state=None):
+        """Run the schedule on ``ket``, chi stage by chi stage; returns (sweep records, total sweep time, stopped by
+        the wall budget, stage rows or None).
 
         Without projected states the DMRG object and its environments are built once (``n_sweeps=-1`` configures
         it exactly as ``drv.dmrg`` would, without sweeping) and each schedule sweep is two half sweeps on it with
         that sweep's bond dimension, noise and solver tolerance. Runs with projected states (``excited``) call
-        ``drv.dmrg`` once per sweep, which rebuilds the environments of the projections each time."""
+        ``drv.dmrg`` once per sweep, which rebuilds the environments of the projections each time.
+        Stage rows (``stage_record``) are made when the schedule has a chi-stage option or ``kept_state`` (a
+        function of the MPS returning its <H> and variance, added to each row) is given; the sweep records then
+        carry ``entry`` and ``mixer``. Without either, the sweeps are those of every entry of ``schedule.chi`` in
+        order, as before chi stages existed."""
         sweeps, t_all = [], 0.0
         stopped = False
-        eng = None
+        staged = schedule.staged() or kept_state is not None
+        rows = [] if staged else None
+        eng, forward = None, None
         if not proj:
-            noise0 = schedule.mixer if schedule.mixer_sweeps > 0 else 0.0
+            noise0 = schedule.mixer if schedule.mixer_sweeps > 0 or schedule.stage_mixer_sweeps > 0 else 0.0
             drv.dmrg(mpo, ket, n_sweeps=-1, bond_dims=[schedule.chi[0]] * 2, noises=[noise0] * 2,
                      thrds=[schedule.solver_tol] * 2, cutoff=schedule.cutoff ** 2, iprint=0, tol=0.0)
             eng = drv._dmrg
             eng.me.init_environments(False)
-            VU, VF = drv.bw.b.VectorUBond, drv.bw.VectorFP
             forward = ket.center == 0      # two half sweeps bring the centre back: every sweep starts the same way
-        for k, chi in enumerate(schedule.chi):
-            if schedule.stop_after_s and sweeps:
-                pred = sweeps[-1]["wall_s"] * (chi / sweeps[-1]["chi"]) ** 3
-                if t_all + pred > schedule.stop_after_s:
-                    stopped = True
+        for si, (a, b) in enumerate(stage_bounds(schedule.chi)):
+            st, clean, stop = [], [], "max_sweeps"
+            for k in range(a, b):
+                chi = schedule.chi[k]
+                if schedule.stop_after_s and sweeps:
+                    pred = sweeps[-1]["wall_s"] * (chi / sweeps[-1]["chi"]) ** 3
+                    if t_all + pred > schedule.stop_after_s:
+                        stopped, stop = True, "budget"
+                        break
+                mix = mixer_on(schedule, k, a)
+                rec, dt = Block2Backend._one_sweep(drv, mpo, ket, schedule, const, proj, eng, forward, k,
+                                                 chi, mix)
+                t_all += dt
+                rec = {"sweep": len(sweeps) + 1, **rec}
+                if staged:
+                    rec.update(entry=k + 1, mixer=mix)
+                sweeps.append(rec)
+                st.append(rec)
+                if not mix:
+                    clean.append(rec["energy"])
+                if stage_converged(clean, schedule.stage_E_tol):
+                    stop = "E_tol"
                     break
-            noise = schedule.mixer if k < schedule.mixer_sweeps else 0.0
-            t0 = time.time()
-            if eng is not None:
-                eng.bond_dims, eng.noises = VU([chi, chi]), VF([noise, noise])
-                eng.davidson_conv_thrds = VF([schedule.solver_tol] * 2)
-                n_before = len(eng.energies)
-                E = eng.solve(2, forward, 0.0)
-                if len(eng.energies) not in (2, n_before + 2):
-                    raise RuntimeError(f"block2 ran {len(eng.energies) - n_before} half sweeps for sweep {k + 1}, "
-                                       "expected 2")
-                dws = list(eng.discarded_weights)[-2:]
-                ket.info.bond_dim = max(ket.info.bond_dim, int(chi))
-            else:
-                E = drv.dmrg(mpo, ket, n_sweeps=2, bond_dims=[chi, chi], noises=[noise, noise],
-                             thrds=[schedule.solver_tol] * 2, cutoff=schedule.cutoff ** 2, iprint=0, tol=0.0, **proj)
-                bd, dws, es = drv.get_dmrg_results()
-            dt = time.time() - t0
-            t_all += dt
-            sweeps.append({"sweep": k + 1, "energy": float(np.real(E)) + float(np.real(const)),
-                           "max_discarded_weight": float(np.max(dws)), "chi": int(chi), "wall_s": dt})
-        return sweeps, t_all, stopped
+            if staged and st:
+                row = stage_record(si, schedule.chi[a], a + 1, b - a, st, stop)
+                if kept_state is not None:
+                    row.update(kept_state(ket))
+                rows.append(row)
+            if stopped:
+                break
+        return sweeps, t_all, stopped, rows
+
+    @staticmethod
+    def _one_sweep(drv, mpo, ket, schedule, const, proj, eng, forward, k, chi, mix):
+        """Schedule sweep ``k`` (0-based) at bond dimension ``chi``, noise on if ``mix``: two half sweeps on the
+        prepared engine ``eng`` (starting in direction ``forward``), or one ``drv.dmrg`` call with the projections
+        ``proj`` when ``eng`` is None. Returns (record without its sweep number, wall time)."""
+        noise = schedule.mixer if mix else 0.0
+        t0 = time.time()
+        if eng is not None:
+            VU, VF = drv.bw.b.VectorUBond, drv.bw.VectorFP
+            eng.bond_dims, eng.noises = VU([chi, chi]), VF([noise, noise])
+            eng.davidson_conv_thrds = VF([schedule.solver_tol] * 2)
+            n_before = len(eng.energies)
+            E = eng.solve(2, forward, 0.0)
+            if len(eng.energies) not in (2, n_before + 2):
+                raise RuntimeError(f"block2 ran {len(eng.energies) - n_before} half sweeps for sweep {k + 1}, "
+                                   "expected 2")
+            dws = list(eng.discarded_weights)[-2:]
+            ket.info.bond_dim = max(ket.info.bond_dim, int(chi))
+        else:
+            E = drv.dmrg(mpo, ket, n_sweeps=2, bond_dims=[chi, chi], noises=[noise, noise],
+                         thrds=[schedule.solver_tol] * 2, cutoff=schedule.cutoff ** 2, iprint=0, tol=0.0, **proj)
+            bd, dws, es = drv.get_dmrg_results()
+        dt = time.time() - t0
+        return {"energy": float(np.real(E)) + float(np.real(const)), "max_discarded_weight": float(np.max(dws)),
+                "chi": int(chi), "wall_s": dt}, dt
 
     def measure(self, gs, observables):
-        if observables:
-            raise Unsupported(f"block2: no observables yet ({observables}); use tenpy")
-        return {}
+        """Only "variance": that of the final state, measured at the end of the run's last chi stage (the run needs
+        ``stage_variance``; ``run.ground_state`` sets it when ``measure`` names "variance")."""
+        observables = list(observables)
+        bad = [o for o in observables if o != "variance"]
+        if bad:
+            raise Unsupported(f"block2: observables {bad} (block2 measures only the variance; use tenpy)")
+        if not observables:
+            return {}
+        rows = gs.extra.get("stages") or []
+        if not rows or "variance" not in rows[-1]:
+            raise ValueError("block2 measures the variance during the run: pass measure=('variance',) to "
+                             "run.ground_state (or stage_variance=True to the backend)")
+        return {"variance": float(rows[-1]["variance"])}
+
+
+# Names removed in 2.0.0, refused with what to use instead (dmrg_suite/_removed.py).
+_REMOVED = {"loaded_libgomp": "loaded_openmp, the same function under its current name"}
+
+
+def __getattr__(name):
+    _removed.refuse_name(__name__, name, _REMOVED)

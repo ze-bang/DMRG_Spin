@@ -31,7 +31,10 @@ def ground_state(spec: ModelSpec, backend: str = "tenpy", schedule: Schedule | N
             terms (checked here), and the backend must offer it.
         sector: 2 S^z of the target state (U(1)), or 2 S (SU(2)). With no symmetry the Néel start fixes nothing.
         measure: observables (TeNPy): "Sz" (vector), "SzSz" (N x N matrix), "string" (N x N, <S^z_i exp(i pi
-            sum_{i<k<j} S^z_k) S^z_j>).
+            sum_{i<k<j} S^z_k) S^z_j>); "variance" (<H^2> - <H>^2 of the final state; block2, itensors,
+            itensors-gpu): on block2, and on the itensors backends with a chi-stage option of the schedule, it is
+            measured at the end of every chi stage, with that state's <H>, into ``gs.extra["stages"]``
+            (``backends.stage_record``).
         out: path of the result file (HDF5 plus a JSON sidecar). With ``out``, a source tree with uncommitted
             changes is refused unless ``allow_dirty``.
         config: anything to record in the provenance (the CLI passes its config file here).
@@ -75,6 +78,9 @@ def ground_state(spec: ModelSpec, backend: str = "tenpy", schedule: Schedule | N
             raise Unsupported(f"{be.name}: entanglement records on tenpy, itensors and itensors-gpu")
         elif ent["per_sweep"]:
             raise Unsupported("tenpy: per-sweep entropies are recorded by the itensors backends only")
+    if "variance" in measure and (be.name == "block2" or (be.name in ("itensors", "itensors-gpu")
+                                                          and schedule.staged())):
+        kw["stage_variance"] = True
     if save_psi is not None:
         if be.name not in ("itensors", "itensors-gpu"):
             raise Unsupported(f"{be.name}: save_psi is for the itensors backends (tenpy returns its MPS as gs.psi)")

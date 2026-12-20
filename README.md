@@ -126,7 +126,6 @@ chi_max = 512
 dmrg run yc4.toml          # prints a JSON summary; `dmrg run --help` lists every key and its default
 dmrg spec-check model.json # verify a model's declared symmetries; on <= 16 sites, every backend against ED
 dmrg support model.json    # which tasks (ground state, spectrum, finite T, dynamics, quench) can run, and how
-dmrg validate tier0        # the test tiers, from a source checkout
 ```
 
 Unknown config keys are refused with the closest known key suggested.

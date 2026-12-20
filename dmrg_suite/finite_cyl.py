@@ -46,6 +46,7 @@ import warnings
 
 import numpy as np
 
+from . import _removed
 from . import anyons as A
 from . import infinite as I
 from . import lattice as L
@@ -167,11 +168,12 @@ def compare_entanglement(a: dict, b: dict, floor=1e-7) -> dict:
 
 
 # ---- states of the GPU backend in Python ----------------------------------------------------------------------------
-def load_mps(path, canonical=True):
+@_removed.refuse_keywords(canonical="nothing: the state is always brought into canonical form, as by default before")
+def load_mps(path):
     """A TeNPy finite MPS from a ``dmrg_suite.mps/1`` file (the ITensors backends' ``save_psi`` / ``export_psi``).
     U(1) states get S^z charges, recovered from the nonzero pattern of each tensor (``npc.detect_legcharge``), with the
-    left end at charge 0, so the vL charge of B[b] is the left block's 2 S^z. ``canonical``: bring it into canonical
-    form (needed by every readout here). Returns (psi, attrs)."""
+    left end at charge 0, so the vL charge of B[b] is the left block's 2 S^z. The state is brought into canonical form
+    (every readout here needs it). Returns (psi, attrs)."""
     import h5py
     from tenpy.linalg import np_conserved as npc
     from tenpy.networks.mps import MPS
@@ -200,8 +202,7 @@ def load_mps(path, canonical=True):
             del B
     SVs = [np.ones(Bs[0].get_leg("vL").ind_len)] + [np.ones(b.get_leg("vR").ind_len) for b in Bs]
     psi = MPS([site] * N, Bs, SVs, bc="finite", form=None)
-    if canonical:
-        psi.canonical_form()
+    psi.canonical_form()
     return psi, attrs
 
 
@@ -282,7 +283,8 @@ def pin_sector(spec: ModelSpec, mu=None, W=None, start=None, cuts=None) -> Model
     hexagons of the open ends of ``lattice.kagome(Lx, Ly, "cylinder")`` (even Ly) all hold an even number of sites, so
     every end configuration of lowest Ising energy has W = +1, and W = -1 costs one charged partial hexagon
     (S^z = +-1, Delta / 2) at each end: Delta in all, the minimum over every configuration of the end columns with
-    the bulk on the hexagon rule (``ledger/fincyl_end_split.py``; 8 x 4, 6 x 4 at Delta = 20, 12 x 4 at Delta = 10). The pin changes the energy of a sector flip by 4 mu, so it holds W = -1 only for
+    the bulk on the hexagon rule (an exhaustive search on the 8 x 4 and 6 x 4 cylinders at Delta = 20 and the
+    12 x 4 cylinder at Delta = 10). The pin changes the energy of a sector flip by 4 mu, so it holds W = -1 only for
     4 mu > Delta: with mu = 1 at Delta = 20 (campaign t5-fincyl2) the W = -1 run still ended in W = +1. ``mu``
     (default: Delta for ``model.bfg_kagome``, 1 otherwise) then also keeps the end charges outside the pinned cuts
     (crossing a cut flips its W), so the bulk between them holds the sector without charges; a warning is issued for

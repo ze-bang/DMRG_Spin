@@ -29,7 +29,7 @@ python -m pytest tests                             # tiers 0 (with the slow rows
 python examples/run_all.py                         # every example, one thread each
 ```
 
-or `dmrg validate tier0|tier1|all`. With one engine installed, the rows that need the other are skipped.
+With one engine installed, the rows that need the other are skipped.
 
 Tier 2 needs QED_Spin (https://github.com/ze-bang/QED_Spin) for the ED side:
 

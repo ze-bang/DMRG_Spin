@@ -366,6 +366,86 @@ function ITensorMPS.checkdone!(o::SweepRecorder; kwargs...)
     return false
 end
 
+"""Chi stages (the suite's `Schedule`: `stage_E_tol`, `stage_mixer_sweeps`; or the job's `stage_variance`): wraps the
+per-sweep recorder, gives each sweep row its schedule `entry` (1-based) and whether the mixer was on, and at the end of
+each chi stage (a run of equal entries of `chi`) writes a stage row: the stop reason ("E_tol": the energy changed by at
+most `tol` in the last two sweeps without the mixer; "max_sweeps"; "budget"), the changes between its sweeps without the
+mixer, and with `variance` the kept state's <H> (constant included) and <H^2> - <H>^2 (`inner(H, psi, H, psi)`). With
+`tol` > 0 the run calls `dmrg` once per stage and a settled stage ends its call (`checkdone!` returns true)."""
+mutable struct StageRecorder <: AbstractObserver
+    inner::SweepRecorder
+    H::Any                              # the MPO on the run's device
+    variance::Bool
+    tol::Float64                        # stage_E_tol (0: off)
+    mix::Vector{Bool}                   # mixer on, per schedule entry
+    stage_of::Vector{Int}               # stage (1-based) of each entry
+    bounds::Vector{UnitRange{Int}}      # entries of each stage
+    offset::Int                         # schedule entries before the current dmrg call
+    cur::Vector{Dict{String,Any}}       # sweep rows of the current stage
+    stages::Vector{Dict{String,Any}}
+    tol_met::Bool
+end
+StageRecorder(inner, H, variance, tol, mix, stage_of, bounds) =
+    StageRecorder(inner, H, variance, tol, mix, stage_of, bounds, 0, Dict{String,Any}[], Dict{String,Any}[], false)
+
+"Entries of each chi stage (maximal runs of equal consecutive entries) of a schedule's chi list."
+function stage_ranges(chis::Vector{Int})
+    out, a = UnitRange{Int}[], 1
+    for k in 2:length(chis)+1
+        if k > length(chis) || chis[k] != chis[a]
+            push!(out, a:k-1)
+            a = k
+        end
+    end
+    return out
+end
+
+ITensorMPS.measure!(o::StageRecorder; kwargs...) = ITensorMPS.measure!(o.inner; kwargs...)
+
+function ITensorMPS.checkdone!(o::StageRecorder; kwargs...)
+    entry = o.offset + Int(kwargs[:sweep])
+    kw = Dict{Symbol,Any}(kwargs)
+    kw[:sweep] = entry                  # the budget's prediction reads the next entry's chi
+    budget_stop = ITensorMPS.checkdone!(o.inner; kw...)
+    row = o.inner.rows[end]
+    row["sweep"] = length(o.inner.rows)
+    row["entry"] = entry
+    if o.inner.ent && !isempty(o.inner.ent_rows)
+        o.inner.ent_rows[end]["sweep"] = row["sweep"]
+        o.inner.ent_rows[end]["entry"] = entry
+    end
+    row["mixer"] = o.mix[entry]
+    push!(o.cur, row)
+    s = o.stage_of[entry]
+    clean = Float64[r["energy"] for r in o.cur if !r["mixer"]]
+    o.tol_met = o.tol > 0 && length(clean) >= 3 && abs(clean[end] - clean[end-1]) <= o.tol &&
+                abs(clean[end-1] - clean[end-2]) <= o.tol
+    if o.tol_met || budget_stop || entry == last(o.bounds[s])
+        stop = o.tol_met ? "E_tol" : (entry == last(o.bounds[s]) ? "max_sweeps" : "budget")
+        r = o.bounds[s]
+        st = Dict{String,Any}("stage" => s - 1, "chi" => o.inner.chis[first(r)], "first_entry" => first(r),
+                              "max_sweeps" => length(r), "n_sweeps" => length(o.cur), "stop" => stop,
+                              "dE" => [clean[i] - clean[i-1] for i in 2:length(clean)], "E_sweep" => o.cur[end]["energy"])
+        if o.variance
+            t = time()
+            psi = kwargs[:psi]
+            nrm = real(inner(psi, psi))
+            e = real(inner(psi', o.H, psi)) / nrm
+            e2 = real(inner(o.H, psi, o.H, psi)) / nrm
+            DEVICE[].sync()
+            st["E"] = e + o.inner.constant
+            st["variance"] = e2 - e^2
+            st["norm"] = nrm
+            st["var_wall_s"] = time() - t
+            o.inner.t0 = time()         # the measurement does not count as the next sweep's time
+        end
+        push!(o.stages, st)
+        empty!(o.cur)
+        return o.tol_met || budget_stop
+    end
+    return budget_stop
+end
+
 # ---- verbs ----------------------------------------------------------------------------------------------------------
 
 getopt(d, k, default) = (v = get(d, k, nothing); v === nothing ? default : v)
@@ -385,7 +465,13 @@ function initial_state(spec::Spec, sites, schedule, T; conserve_sz::Bool)
     if init isa AbstractVector
         return MPS(T, sites, state_names(spec, init))
     elseif init == "random"
-        conserve_sz && throw(Unsupported("itensors: init 'random' with U1:Sz needs S^z values (pass a list)"))
+        if conserve_sz
+            # a random MPS of the S^z sector of the product state init_sz (ITensorMPS applies random two-site gates
+            # that conserve the charge to it)
+            sz = getopt(schedule, "init_sz", nothing)
+            sz === nothing && throw(Unsupported("itensors: init 'random' with U1:Sz needs init_sz, S^z values of a product state of the sector"))
+            return random_mps(T, sites, state_names(spec, sz); linkdims = min(16, Int(schedule["chi"][1])))
+        end
         return random_mps(T, sites; linkdims = min(16, Int(schedule["chi"][1])))
     end
     throw(Unsupported("itensors: init must be 'random' or a list of S^z values (the Python backend maps 'neel'), not $init"))
@@ -418,8 +504,21 @@ function ground_state(job)
     mixer = Float64(getopt(sch, "mixer", 0.0))
     cutoff = Float64(getopt(sch, "cutoff", 1e-12))
     budget = getopt(sch, "stop_after_s", nothing)
+    stage_tol = Float64(getopt(sch, "stage_E_tol", 0.0))
+    stage_mix = Int(getopt(sch, "stage_mixer_sweeps", 0))
+    want_var = Bool(getopt(job, "stage_variance", false))
+    staged = stage_tol > 0 || stage_mix > 0 || want_var
+    if staged && raw !== nothing && any(k -> String(k) in ("nsweeps", "maxdim", "mindim", "cutoff", "noise"), keys(raw))
+        throw(Unsupported("itensors: chi-stage options and stage_variance with raw_options that set the sweeps (nsweeps, maxdim, mindim, cutoff, noise)"))
+    end
+    bounds = stage_ranges(chis)
+    mixv, stage_of = fill(false, n), fill(0, n)
+    for (si, r) in enumerate(bounds), k in r
+        mixv[k] = k <= nmix || k - first(r) < stage_mix
+        stage_of[k] = si
+    end
     kw = Dict{Symbol,Any}(:nsweeps => n, :maxdim => chis, :mindim => 1, :cutoff => fill(cutoff^2, n),
-                          :noise => [k <= nmix ? mixer : 0.0 for k in 1:n],
+                          :noise => [mixv[k] ? mixer : 0.0 for k in 1:n],
                           :eigsolve_tol => Float64(getopt(sch, "solver_tol", 1e-10)),
                           :eigsolve_krylovdim => 3, :eigsolve_maxiter => 1, :outputlevel => 0)
     if raw !== nothing     # backend-native options, verbatim (recorded by the caller)
@@ -435,7 +534,28 @@ function ground_state(job)
     t0 = time()
     obs.t0 = t0
     obs.t_start = t0
-    _, psi = dmrg(Hd, psid; observer = obs, kw...)
+    sobs = nothing
+    if !staged
+        _, psi = dmrg(Hd, psid; observer = obs, kw...)
+    else
+        sobs = StageRecorder(obs, Hd, want_var, stage_tol, mixv, stage_of, bounds)
+        if stage_tol > 0        # one dmrg call per stage, so that a settled stage can end
+            psi = psid
+            for r in bounds
+                sobs.offset = first(r) - 1
+                kws = copy(kw)
+                kws[:nsweeps] = length(r)
+                kws[:maxdim] = chis[r]
+                kws[:cutoff] = kw[:cutoff][r]
+                kws[:noise] = kw[:noise][r]
+                obs.t0 = time()
+                _, psi = dmrg(Hd, psi; observer = sobs, kws...)
+                obs.stopped && break
+            end
+        else
+            _, psi = dmrg(Hd, psid; observer = sobs, kw...)
+        end
+    end
     E = real(inner(psi', Hd, psi)) / real(inner(psi, psi)) + real(spec.constant)
     DEVICE[].sync()
     wall = time() - t0
@@ -446,6 +566,7 @@ function ground_state(job)
                            "maxrss_bytes" => Int(Sys.maxrss()),
                            "dmrg_options" => Dict(string(k) => v for (k, v) in kw), "model_hash" => spec.hash,
                            "device" => DEVICE[].name)
+    sobs === nothing || (res["stages"] = sobs.stages)
     sp = getopt(job, "save_psi", nothing)
     sp === nothing || save_mps(sp, tocpu(psi); E = E, model_hash = spec.hash)
     xp = getopt(job, "export_psi", nothing)
@@ -1142,6 +1263,8 @@ function run_standalone(job)
     sch = job["schedule"]
     if getopt(sch, "init", "neel") == "neel"
         sch["init"] = neel(spec, Int(getopt(job, "sector", 0)))
+    elseif sch["init"] == "random" && getopt(job, "symmetry", "none") == "U1:Sz" && getopt(sch, "init_sz", nothing) === nothing
+        sch["init_sz"] = neel(spec, Int(getopt(job, "sector", 0)))     # a random state of the sector
     end
     res = ground_state(job)
     prov["finished"] = now_iso()
@@ -1180,9 +1303,12 @@ function free(job)
     return Dict{String,Any}("freed" => job["state"])
 end
 
+include(joinpath(@__DIR__, "idmrg.jl"))      # verb idmrg: iDMRG of an infinite MPS (dmrg_suite.infinite_gpu)
+
 const VERBS = Dict("info" => info_verb, "ground_state" => ground_state, "measure" => measure, "evolve" => evolve,
                    "kick_quench" => kick_quench, "dense" => dense, "energy_of_state" => energy_of_state, "free" => free, "run" => run_standalone,
-                   "entanglement" => entanglement_verb, "expect_products" => expect_products, "export_mps" => export_mps)
+                   "entanglement" => entanglement_verb, "expect_products" => expect_products, "export_mps" => export_mps,
+                   "idmrg" => idmrg)
 
 "Run one job (a Dict with key verb) and return its result Dict."
 function run_job(job::AbstractDict)

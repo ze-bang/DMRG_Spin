@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import _removed
 from .backends import Unsupported
 from .evolve import Evolution, evolve, start_state, tenpy_model
 from .model import ModelSpec
@@ -220,9 +221,12 @@ class QFI:
     n_omega: int = 0
     eta_bias_warning: bool = False
 
-    @property
-    def entanglement_depth(self) -> int:
-        return max(1, int(np.floor(self.f_Q)))
+    # Attributes removed in 2.0.0, refused with what to use instead (dmrg_suite/_removed.py).
+    _REMOVED = {"entanglement_depth": "f_Q itself: f_Q > m means at least (m + 1)-partite entanglement (the property "
+                                      "gave floor(f_Q), one too low for a non-integer f_Q)"}
+
+    def __getattr__(self, name):
+        _removed.refuse_attribute(self, name, self._REMOVED)
 
 
 def qfi_from_spectrum(omegas, S, beta, eta=0.0, deconvolve=False, warn=True) -> QFI:

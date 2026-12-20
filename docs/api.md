@@ -56,7 +56,8 @@ of `truncation.analyse` options: the energy extrapolated to zero discarded weigh
 TeNPy runs write one progress line per finished sweep on the `dmrg_suite` logger; set `DMRG_SUITE_LOG=info` to print
 them to stderr ([performance.md](performance.md), "Watching a long run").
 
-`sector` is 2 S^z for U(1) and 2 S for SU(2). `measure` takes `"Sz"`, `"SzSz"`, `"string"` (TeNPy). A requested
+`sector` is 2 S^z for U(1) and 2 S for SU(2). `measure` takes `"Sz"`, `"SzSz"`, `"string"` (TeNPy) and
+`"variance"` (block2: of the kept state at the end of every chi stage, in `gs.extra["stages"]`; itensors). A requested
 symmetry must be declared by the spec and true of its terms, and the backend must offer it; otherwise the call
 raises before any work.
 
@@ -65,7 +66,10 @@ raises before any work.
 `run.chi_ramp(chi_max, chi0=32, final_sweeps=4, sweeps_per_stage=1, mixer=1e-5, cutoff=1e-12, solver_tol=1e-10)`
 gives bond dimensions chi0, 2 chi0, ... below chi_max (mixer on), then `final_sweeps` at chi_max (mixer on for the
 first only). `backends.Schedule(chi=[...], mixer_sweeps=..., ...)` sets every sweep by hand. See
-[performance.md](performance.md) for how to choose one.
+[performance.md](performance.md) for how to choose one. Finite MPS on block2 and the itensors backends: a run of equal
+entries of `chi` is a chi stage, `stage_E_tol` ends a stage once its energy changed by at most that in two sweeps in
+a row without the mixer, and `stage_mixer_sweeps` puts the mixer on for the first sweeps of every stage
+([features.md](features.md), "Converged energies").
 
 ### Results
 

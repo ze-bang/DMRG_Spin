@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import _removed
 from . import model as M
 from .backends import Unsupported, get_backend
 
@@ -37,8 +38,8 @@ def _sm():
     try:
         import spin_model
     except ImportError as e:                                    # pragma: no cover
-        raise ImportError("spin_model/1 files need the spin_model package, which is not installed (in a source tree "
-                          "that has it in vendor/spin_model, add that folder to PYTHONPATH)") from e
+        raise ImportError("spin_model/1 files need the spin_model package, which is not installed; instead: "
+                          "pip install \".[models]\" (the models extra: spin_model at the tested commit)") from e
     return spin_model
 
 
@@ -142,16 +143,6 @@ def to_model(spec: M.ModelSpec):
 
 
 # ---- what each backend supports -----------------------------------------------------------------------------------
-SUPPORT = {
-    "tenpy": "finite and infinite MPS; U(1) or no symmetry; any S (1/2 .. 20), one per site or mixed; any-range "
-             "terms on any number of sites, complex couplings, products of factors on one site",
-    "block2": "finite MPS; U(1) or SU(2); spin 1/2 on every site; real couplings; one factor per site per term "
-              "(SU(2): two-site S.S terms only)",
-    "itensors": "finite MPS (CPU; itensors-gpu on CUDA); U(1) or no symmetry; one S for every site, 1/2 or 1; "
-                "complex couplings; several factors on one site for spin 1/2 only",
-}
-
-
 def support(spec: M.ModelSpec, backends=("tenpy", "block2", "itensors")) -> list:
     """For every backend and symmetry: ``{"backend", "symmetry", "claims": bool, "reason"}`` (the reason it
     refuses, from the backend's own check, or the symmetry check)."""
@@ -219,3 +210,12 @@ def aklt_document(L: int, boundary: str = "open") -> dict:
     return {"format": FORMAT, "name": f"aklt_{boundary}_{L}", "lattice": {"vectors": [[1.0]],
             "basis": [{"pos": [0.0], "S": 1}]}, "cluster": {"L": [L], "bc": bc}, "bonds": {"nn": {"shell": 1}},
             "terms": terms}
+
+
+# Names removed in 2.0.0, refused with what to use instead (dmrg_suite/_removed.py).
+_REMOVED = {"SUPPORT": "spinmodel.support(spec), each backend's verdict on a model with its reason; the table of "
+                       "what each backend takes is in docs/features.md"}
+
+
+def __getattr__(name):
+    _removed.refuse_name(__name__, name, _REMOVED)

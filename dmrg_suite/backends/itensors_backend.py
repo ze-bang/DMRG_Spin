@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -36,12 +37,17 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import _removed
 from ..model import ModelSpec
 from . import BackendNotInstalled, GroundState, Schedule, Unsupported, neel
 
 CAPS = {"ground_state": {"U1:Sz", "none"}, "S": {0.5, 1.0}, "measure": {"Sz", "SzSz", "variance"},
         "bc": {"finite"}, "evolve": {"tdvp"}}
 JL_DIR = Path(__file__).resolve().parent / "itensors"
+# ITensorMPS dmrg keywords that define the sweeps: refused in raw_options together with chi stages
+SCHEDULE_KEYS = {"nsweeps", "maxdim", "mindim", "cutoff", "noise"}
+LOG_PREFIX = "DMRGSUITE-LOG "      # stdout lines of a running Julia job that go to the logger dmrg_suite.infinite_gpu
+_jlog = logging.getLogger("dmrg_suite.infinite_gpu")
 
 
 class JuliaError(RuntimeError):
@@ -85,6 +91,9 @@ class JuliaSession:
         for line in self.proc.stdout:
             if done(line):
                 return line
+            if line.startswith(LOG_PREFIX):      # a progress line of a running job (verb idmrg): to the logger
+                _jlog.info("%s", line[len(LOG_PREFIX):].rstrip("\n"))
+                continue
             sys.stderr.write(line)
         raise JuliaError(f"julia ({self.device}) exited during {what} with code {self.proc.wait()}; cmd "
                          f"{self.julia} --project={self.project}; its stderr is above")
@@ -152,12 +161,6 @@ def session(device="cpu") -> JuliaSession:
     return s
 
 
-def close_sessions():
-    for s in list(_SESSIONS.values()):
-        s.close()
-    _SESSIONS.clear()
-
-
 @dataclass
 class JuliaState:
     """Handle to an MPS kept in a Julia session (only the latest one is kept)."""
@@ -213,15 +216,20 @@ class ItensorsBackend:
         if schedule.init == "neel":
             return neel(spec, sector)
         if schedule.init == "random":
-            if symmetry == "U1:Sz":
-                raise Unsupported(f"{self.name}: init 'random' needs symmetry none (U1:Sz starts from S^z values)")
-            return "random"
+            return "random"      # with U1:Sz a random state of the sector (ground_state passes init_sz)
         raise Unsupported(f"{self.name}: init must be 'neel', 'random' or a list of S^z values, not {schedule.init!r}")
 
     def ground_state(self, spec: ModelSpec, schedule: Schedule, symmetry="U1:Sz", sector=0, threads=None, psi0=None,
-                     keep_state=False, entanglement=None, save_psi=None, export_psi=None):
-        """Two-site DMRG; ``sector`` (2 S^z) is that of the initial product state (U1:Sz keeps it). ``psi0`` (warm
+                     keep_state=False, entanglement=None, save_psi=None, export_psi=None, stage_variance=False):
+        """Two-site DMRG; ``sector`` (2 S^z) is that of the initial state (U1:Sz keeps it): the product state
+        ``schedule.init`` (S^z values; 'neel' = ``backends.neel``), or with init 'random' and the seed
+        ``schedule.seed`` a random MPS of bond dimension min(16, first chi), with U1:Sz made of the Néel state of the
+        sector by random charge-conserving two-site gates (ITensorMPS ``random_mps(sites, state)``). ``psi0`` (warm
         starts) is not offered yet. The state stays in Julia (``gs.psi``, the latest only).
+        Chi stages (``Schedule.stage_E_tol``, ``stage_mixer_sweeps``) as on block2; ``stage_variance``: every stage
+        row (``extra["stages"]``) also gets the kept state's <H> and <H^2> - <H>^2 (``inner(H, psi, H, psi)``),
+        measured at the end of the stage (``run.ground_state`` sets it for ``measure=("variance",)`` with a stage
+        option).
         ``entanglement``: None, or {"spectrum_bonds": [...], "per_sweep": bool} (``finite_cyl.options``): the final
         state's entanglement record (``finite_cyl`` module docstring) goes to ``gs.extra["entanglement"]``, with the
         per-sweep entropies under "sweeps" and the middle bond's in each sweep record (``S_vn_mid``).
@@ -231,11 +239,20 @@ class ItensorsBackend:
             raise Unsupported(f"{self.name}: warm starts (psi0) are not offered yet")
         symmetry = symmetry or "none"
         self.check(spec, symmetry)
+        schedule.check_stages()
+        clash = sorted(set(schedule.raw_options or {}) & SCHEDULE_KEYS)
+        if clash and (schedule.staged() or stage_variance):
+            raise Unsupported(f"{self.name}: chi-stage options and stage_variance with raw_options {clash}, which set "
+                              "the sweeps themselves (local-solver options such as eigsolve_krylovdim are fine)")
         s = self.session
         sch = schedule.to_dict()
         sch["init"] = self._init(spec, schedule, symmetry, sector)
+        if sch["init"] == "random" and symmetry == "U1:Sz":
+            sch["init_sz"] = neel(spec, sector)
         job = {"verb": "ground_state", "spec": s.spec_file(spec), "symmetry": symmetry, "sector": sector,
                "schedule": sch, "threads": threads, "keep": True}
+        if stage_variance:
+            job["stage_variance"] = True
         if entanglement is not None:
             from ..finite_cyl import options
             job["entanglement"] = options(spec, entanglement)
@@ -268,11 +285,17 @@ class ItensorsBackend:
         bad = [o for o in observables if o not in CAPS["measure"]]
         if bad:
             raise Unsupported(f"{self.name}: observables {bad} (have {sorted(CAPS['measure'])})")
+        out = {}
+        rows = gs.extra.get("stages") or []
+        if "variance" in observables and rows and "variance" in rows[-1]:
+            out["variance"] = float(rows[-1]["variance"])         # the final state's, measured at the run's end
+            observables = [o for o in observables if o != "variance"]
+            if not observables:
+                return out
         st = gs.psi
         if not isinstance(st, JuliaState):
             raise ValueError("measure needs a GroundState from this backend")
         res = st.session.call({"verb": "measure", "state": st.id, "observables": observables})["observables"]
-        out = {}
         for k, v in res.items():
             out[k] = float(v) if k == "variance" else np.asarray(v, dtype=float)
         return out
@@ -387,3 +410,11 @@ class ItensorsBackend:
         s = self.session
         return s.call({"verb": "energy_of_state", "spec": s.spec_file(spec), "file": str(file), "group": group,
                        "retag": list(retag) if retag else None})
+
+
+# Names removed in 2.0.0, refused with what to use instead (dmrg_suite/_removed.py).
+_REMOVED = {"close_sessions": "nothing: each Julia session closes itself when Python exits"}
+
+
+def __getattr__(name):
+    _removed.refuse_name(__name__, name, _REMOVED)

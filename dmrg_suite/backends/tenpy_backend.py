@@ -198,6 +198,14 @@ def _dmrg_engine(orthogonal: bool):
     return _ENGINES["ortho"]
 
 
+def _refuse_stages(schedule):
+    """TeNPy runs its sweeps inside ``DMRGEngine.run()``, so the finite chi-stage options of ``Schedule``
+    (``stage_E_tol``, ``stage_mixer_sweeps``) are refused rather than ignored."""
+    if schedule is not None and schedule.staged():
+        raise Unsupported("tenpy: the chi-stage options stage_E_tol and stage_mixer_sweeps run on block2, itensors and "
+                          "itensors-gpu (infinite MPS: E_tol and S_tol)")
+
+
 def _site(S, conserve):
     from tenpy.networks.site import SpinHalfSite, SpinSite
     return SpinHalfSite(conserve) if S == 0.5 else SpinSite(S, conserve)
@@ -419,6 +427,7 @@ class TenpyBackend:
         it), on an infinite MPS e.g. to continue a converged state at a larger chi. ``keep_state`` is accepted for the
         common backend interface: TeNPy always returns its MPS as ``gs.psi``. A finite chain of 1 or 2 sites is solved
         exactly (``_exact_states``; module docstring, "Short chains")."""
+        _refuse_stages(schedule)
         if spec.infinite:
             return self._ground_state_infinite(spec, schedule, symmetry, sector, psi0, threads=threads)
         return self._ground_state_finite(spec, schedule, symmetry, sector, psi0=psi0, threads=threads)
@@ -436,6 +445,7 @@ class TenpyBackend:
         returns all of them, and each state's ``extra["sector_states"]`` gives their number (DMRG would otherwise
         return the last state again with a meaningless energy)."""
         self.check_excited(spec, symmetry)
+        _refuse_stages(schedule)
         if spec.N <= EXACT_MAX_N:      # one two-site block: exact (module docstring, "Short chains")
             return self._exact_states(spec, schedule, symmetry, sector, n_states, threads)
         twoSz = int(round(2 * sum(self._start_sz(spec, schedule, sector)))) if symmetry == "U1:Sz" else None

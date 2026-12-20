@@ -11,9 +11,10 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
-import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
+
+from .. import _removed
 
 
 class Unsupported(ValueError):
@@ -44,6 +45,18 @@ class Schedule:
     ``degeneracy_tol``), so that multiplets stay whole and symmetries (translation around a cylinder) survive the
     truncation. ``raw_options``: backend-native engine options used verbatim instead of the fields above
     (reproductions of runs made with other drivers); recorded with the result.
+
+    Finite MPS, chi stages (block2, itensors and itensors-gpu; TeNPy refuses them). A *chi stage* is a run of equal
+    consecutive entries of ``chi``; its entries are its largest number of sweeps. ``stage_E_tol`` (> 0; 0 = off): a
+    stage ends once the total energy changed by at most ``stage_E_tol`` in two sweeps in a row, counting only
+    changes between two sweeps of the stage that both ran without the mixer (so a stage needs three such sweeps);
+    the run then goes on with the next stage, and the stage record says whether the stage stopped this way
+    ("E_tol") or ran all its sweeps ("max_sweeps"). ``stage_mixer_sweeps``: the mixer is also on for the first that
+    many sweeps of every stage. With either field set, or with the "variance" measurement on block2, the run
+    records one row per stage (``GroundState.extra["stages"]``, see :func:`stage_record`) and each sweep record
+    gets its schedule position ``entry`` (1-based; entries of a stage that stopped early are skipped) and whether
+    the mixer was on (``mixer``). Both fields are left out of ``to_dict`` when they are 0, so the records of runs
+    without them are unchanged.
     """
     chi: list
     mixer: float = 1e-5
@@ -58,9 +71,68 @@ class Schedule:
     S_tol: float = 0.0
     degeneracy_tol: float | None = None
     raw_options: dict | None = None
+    stage_E_tol: float = 0.0
+    stage_mixer_sweeps: int = 0
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        for k in ("stage_E_tol", "stage_mixer_sweeps"):
+            if not d[k]:
+                del d[k]
+        return d
+
+    def staged(self) -> bool:
+        """Whether a finite-MPS chi-stage option (``stage_E_tol``, ``stage_mixer_sweeps``) is set."""
+        return bool(self.stage_E_tol) or bool(self.stage_mixer_sweeps)
+
+    def check_stages(self):
+        """Refuse chi-stage options that cannot work: a negative tolerance or count, or a stopping tolerance on a
+        stage too short to show two changes between sweeps without the mixer."""
+        if self.stage_E_tol < 0 or self.stage_mixer_sweeps < 0:
+            raise ValueError("stage_E_tol and stage_mixer_sweeps must be >= 0")
+        if self.stage_E_tol > 0:
+            for a, b in stage_bounds(self.chi):
+                clean = sum(1 for k in range(a, b) if not mixer_on(self, k, a))
+                if clean < 3:
+                    raise ValueError(f"stage_E_tol: the chi stage at entries {a + 1}-{b} (chi {self.chi[a]}) has "
+                                     f"{clean} sweeps without the mixer; the stop rule needs at least 3 (two changes)")
+
+
+def stage_bounds(chi) -> list:
+    """The chi stages of a schedule: [(first entry, one past the last entry)] (0-based) of each run of equal
+    consecutive entries of ``chi``."""
+    out, a = [], 0
+    for k in range(1, len(chi) + 1):
+        if k == len(chi) or int(chi[k]) != int(chi[a]):
+            out.append((a, k))
+            a = k
+    return out
+
+
+def mixer_on(schedule: Schedule, k: int, stage_start: int) -> bool:
+    """Whether schedule entry ``k`` (0-based) runs with the mixer: one of the first ``mixer_sweeps`` entries of the
+    run, or one of the first ``stage_mixer_sweeps`` entries of its stage (which starts at entry ``stage_start``)."""
+    return k < schedule.mixer_sweeps or k - stage_start < schedule.stage_mixer_sweeps
+
+
+def stage_converged(energies, tol) -> bool:
+    """The stop rule of a chi stage: ``energies`` (of the stage's sweeps without the mixer, in order) changed by at
+    most ``tol`` in each of the last two sweeps."""
+    return tol > 0 and len(energies) >= 3 and all(abs(energies[i] - energies[i - 1]) <= tol for i in (-1, -2))
+
+
+def stage_record(stage, chi, first_entry, max_sweeps, sweeps, stop) -> dict:
+    """One row of ``GroundState.extra["stages"]``: ``stage`` (0-based), ``chi``, ``first_entry`` (1-based),
+    ``max_sweeps`` (the stage's entries), ``n_sweeps`` (run), ``stop`` ("E_tol": the stop rule ended it;
+    "max_sweeps": it ran every entry; "budget": the wall budget ended the run in it), ``dE`` (the energy changes
+    between its consecutive sweeps without the mixer, later minus earlier), ``E_sweep`` (its last sweep's energy).
+    With the "variance" measurement the row also has ``E`` (<H> of the state the stage leaves, after its last
+    truncation, constant included), ``variance`` (<H^2> - <H>^2 of that state) and ``var_wall_s``. The last sweep's
+    energy is not ``E``: it is the energy before that sweep's last truncation, of another state."""
+    clean = [s["energy"] for s in sweeps if not s.get("mixer")]
+    return {"stage": int(stage), "chi": int(chi), "first_entry": int(first_entry), "max_sweeps": int(max_sweeps),
+            "n_sweeps": len(sweeps), "stop": stop, "dE": [float(b - a) for a, b in zip(clean, clean[1:])],
+            "E_sweep": float(sweeps[-1]["energy"]) if sweeps else None}
 
 
 def chi_ramp(chi_max: int, chi0: int = 32, final_sweeps: int = 4, sweeps_per_stage: int = 1, mixer: float = 1e-5,
@@ -94,7 +166,9 @@ def ichi_ramp(chis, sweeps_per_stage=10, final_sweeps=20, mixer=1e-5, **kw) -> S
 class GroundState:
     """What a ground-state run returns. ``energy``: the total energy (finite MPS) or the energy per site (infinite
     MPS, ``extra["bc"] == "infinite"``). ``sweeps``: one record per sweep, {"sweep", "energy",
-    "max_discarded_weight", "chi", "wall_s"}. ``sector``: 2 S^z (U(1) or no symmetry) or 2 S (SU(2)). ``psi``: the
+    "max_discarded_weight", "chi", "wall_s"} (with chi-stage options also "entry" and "mixer": ``Schedule``);
+    ``extra["stages"]``: one row per chi stage when the run records them (``stage_record``).
+    ``sector``: 2 S^z (U(1) or no symmetry) or 2 S (SU(2)). ``psi``: the
     engine's MPS object (TeNPy; a handle to the Julia state for ITensors; None for block2). ``extra``: engine details
     (schedule, MPO bond dimension, thread and BLAS settings used)."""
     energy: float
@@ -191,10 +265,9 @@ def resolve_threads(threads: int | None = None, auto_max: int | None = None) -> 
     return min(n, int(auto_max)) if auto_max else n
 
 
-class Timer:
-    def __enter__(self):
-        self.t0 = time.time()
-        return self
+# Names removed in 2.0.0, refused with what to use instead (dmrg_suite/_removed.py).
+_REMOVED = {"Timer": "time the block with time.perf_counter()"}
 
-    def __exit__(self, *a):
-        self.dt = time.time() - self.t0
+
+def __getattr__(name):
+    _removed.refuse_name(__name__, name, _REMOVED)

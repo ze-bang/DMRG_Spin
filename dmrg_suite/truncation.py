@@ -54,7 +54,8 @@ def trunc_ramp(chis, sweeps_per_stage=4, mixer=1e-5, mixer_stages=1, **kw) -> Sc
 def stages(sweeps, mixer_sweeps=0):
     """One point per chi stage (a run of consecutive sweeps at the same chi): the last sweep's energy and discarded
     weight, the energy change over the stage's last two sweeps, and whether that last sweep ran with the mixer
-    (sweep index <= ``mixer_sweeps``)."""
+    (the sweep record's ``mixer`` when it has one, as runs with chi-stage options do; else sweep index <=
+    ``mixer_sweeps``)."""
     out = []
     k = 0
     while k < len(sweeps):
@@ -65,7 +66,7 @@ def stages(sweeps, mixer_sweeps=0):
         out.append({"chi": int(last["chi_target"]), "E": float(last["energy"]),
                     "w": float(last["max_discarded_weight"]), "n_sweeps": j - k + 1,
                     "dE_last": float(last["energy"] - sweeps[j - 1]["energy"]) if j > k else None,
-                    "mixer": j + 1 <= mixer_sweeps})
+                    "mixer": bool(last["mixer"]) if "mixer" in last else j + 1 <= mixer_sweeps})
         k = j + 1
     return out
 
@@ -141,8 +142,10 @@ def analyse(gs, n_fit=4, distance_fraction=0.5, settle_frac=0.01):
     plus "stages" (all of them) and "unused" (why a stage was left out); None if fewer than 2 stages are usable."""
     sch = gs.extra.get("schedule") or {}
     targets = sch.get("chi") or []
-    sw = [dict(s, chi_target=int(targets[s["sweep"] - 1]) if s["sweep"] - 1 < len(targets) else int(s["chi"]))
-          for s in gs.sweeps]
+    def target(s):       # the schedule entry of a sweep: "entry" when a stage may have stopped early, else its number
+        k = int(s.get("entry", s["sweep"])) - 1
+        return int(targets[k]) if k < len(targets) else int(s["chi"])
+    sw = [dict(s, chi_target=target(s)) for s in gs.sweeps]
     st = stages(sw, mixer_sweeps=int(sch.get("mixer_sweeps") or 0))
     usable = [p for p in st if not p["mixer"] and p["n_sweeps"] >= 2]
     res = extrapolate(usable, n_fit=n_fit, distance_fraction=distance_fraction, settle_frac=settle_frac)

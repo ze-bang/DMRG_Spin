@@ -47,6 +47,27 @@ res = scan.scan(specs, values, "block2", sch, cold=({"seed": 1}, {"seed": 2}), t
 | BFG kagome model in pair form (XY on nearest neighbours, Ising on every pair sharing a hexagon, edge hexagons kept), `remove_sites`, S^zz(q) on cluster momenta | `model.py`, `lattice.kagome_hexagons`, `observables.py` | tier 0; tier 2 (`dmrg_suite/tier2_s3.py`) |
 | SU(2) kagome cylinders on block2 | `model.j_xxz` on `lattice.kagome` | `test_kagome_heisenberg_su2_spec_gate`; tier 3 (`dmrg_suite/tier3.py`, kagome YC8) |
 
+## Converged energies: chi stages, the variance, random starts
+
+Where the discarded weight is a poor guide to the energy error (on hard 3D clusters it can be 1e-11 while the energy
+is still 1e-3 off), sweep each bond dimension until its energy settles, measure the variance of the state each one
+leaves, and compare several random starts:
+
+```python
+from dmrg_suite import run
+from dmrg_suite.backends import Schedule
+# chi stages that stop once settled, the variance of each stage's kept state; one run per seed
+sch = Schedule(chi=[256] * 24 + [512] * 24, mixer=1e-4, stage_mixer_sweeps=2, stage_E_tol=1e-5, init="random", seed=1)
+gs, obs, _ = run.ground_state(spec, "block2", sch, measure=("variance",))
+[(s["chi"], s["n_sweeps"], s["stop"], s["E"], s["variance"]) for s in gs.extra["stages"]]
+```
+
+| Piece | Where | Checked by |
+|---|---|---|
+| Chi stages (finite MPS; block2, itensors, itensors-gpu): a run of equal entries of `Schedule.chi` is a stage whose entries are its largest number of sweeps. `stage_E_tol` ends a stage once the energy changed by at most that in two sweeps in a row without the mixer; `stage_mixer_sweeps` puts the mixer on at the start of every stage. With either, `extra["stages"]` has one row per stage (`chi`, `n_sweeps`, `max_sweeps`, `stop` = "E_tol", "max_sweeps" or "budget", the changes `dE`) and each sweep record its schedule `entry` and `mixer`. TeNPy refuses them; runs without them are unchanged | `backends/__init__.py` (`Schedule`, `stage_record`), the block2 and itensors backends | `tests/test_converged.py`: `test_block2_stage_stop_and_entries`, `test_itensors_stage_stop_and_variance`, `test_block2_records_unchanged_and_variance_does_not_change_the_run`, `test_tenpy_refuses_stage_options` |
+| The variance of the kept state at the end of every chi stage, with that state's <H> (`measure=("variance",)`): block2 stacks the MPO on itself (`DMRGDriver.expectation(..., stacked_mpo=mpo)`, no truncation) on a copy of the MPS, so the run goes on unchanged; itensors uses `inner(H, psi, H, psi)` (per stage when the schedule has a stage option, else for the final state). A stage's last sweep energy (`E_sweep`) is the energy before that sweep's last truncation, of another state | block2 and itensors backends | `test_block2_variance_equals_h_psi_norm`: equal to \|H psi\|^2 - <H>^2 with H\|psi> fitted at the full bond dimension (16 sites, chi 8, 32, 256; zero at 256) |
+| Random starts with U(1) on the itensors backends (`init="random"`, `seed`): a random MPS of the sector made from its Néel state by random charge-conserving two-site gates (ITensorMPS `random_mps(sites, state)`) | `itensors_backend.py`, `DMRGSuiteJL.initial_state` | `test_itensors_random_start_with_u1`, `test_itensors_stages_with_local_solver_options` |
+
 ## Anyon data on infinite cylinders
 
 ```python
@@ -103,7 +124,8 @@ runs on the one-column cell instead. Read each row's `residuals`, `lanczos_itera
 ## ITensorMPS backend (CPU and GPU)
 
 Backends `itensors` (CPU) and `itensors-gpu` (NVIDIA GPU through CUDA.jl): finite two-site DMRG (ground state, or
-the lowest state of an S^z sector), observables Sz, SzSz and the energy variance, and real-time TDVP
+the lowest state of an S^z sector; from a product state or, with `init="random"`, a random state of the sector),
+observables Sz, SzSz and the energy variance (per chi stage with a stage option), and real-time TDVP
 (`backend.evolve`). Spin 1/2 and 1, U(1) (block-sparse tensors, also on the GPU) or no symmetry (dense), complex
 couplings, any-range many-body terms. They are opt-in: `run.claims`, `spec_gate` and `cross_backend` keep using
 TeNPy and block2 unless given `pairs`.
@@ -148,6 +170,8 @@ Conventions and traps of this backend:
   4x per sweep (8 sweeps at the exact bond dimension left a 16-site triangular XXZ cluster 3.5e-7 above ED);
   `raw_options={"eigsolve_krylovdim": 10, "eigsolve_maxiter": 2}` reaches 1e-14 in one sweep at no extra wall time.
   Check the per-sweep energies (`gs.sweeps`) of ITensors runs, or pass these options.
+  With chi stages (`stage_E_tol`, `stage_mixer_sweeps`) only these local-solver options may go in `raw_options`;
+  those that set the sweeps (`nsweeps`, `maxdim`, `mindim`, `cutoff`, `noise`) are refused.
 - The GPU device map is `Adapt.adapt(CuArray, ·)`, which keeps Float64/ComplexF64 (CUDA.jl's `cu` converts to
   single precision); it is checked at start-up, and `gs.extra["storage"]` records the array type.
 - Several operator factors on one site are multiplied in written order (rightmost acts first): spin 1/2 only.
@@ -174,7 +198,7 @@ doc = spinmodel.to_document(spec)                                            # a
   documented site order. A cluster infinite along direction 0 becomes an infinite ModelSpec (iDMRG), whose unit
   cell is the file's `L[0]` columns. The file's symmetry hints become the declared symmetries, and the library checks
   each again before a run. The spin_model model hash is recorded with every result.
-- **What each backend takes** (`spinmodel.SUPPORT`; anything else is refused with the reason):
+- **What each backend takes** (anything else is refused with the reason):
 
   | Backend | MPS | Symmetry | Spins | Couplings and terms |
   |---|---|---|---|---|

@@ -9,8 +9,8 @@ at Delta = 1), and the ground state's <S^z_i S^z_j> (every S^zz(q) follows from 
   python -m dmrg_suite.tier2 compare --dmrg DIR --ed DIR --out FILE
 Bars: energies and gaps 1e-9 (absolute), correlations 1e-6. DMRG uses chi 2048 (U(1)) and 1024 multiplets (SU(2))
 with solver_tol 1e-12; ED-sized smoke stand-ins (12 sites, same names) with DMRG_SUITE_TIER2_SMALL=1.
-``--only NAME ...`` (each step) runs the named rows only; it may also name the optional rows (``OPTIONAL``), which
-the default set leaves out.
+``--only NAME ...`` (each step) runs the named rows only; it may also name the optional row ``chain_24_J2`` (the open
+J1-J2 chain, J2 = 0.25), which the default set leaves out.
 """
 from __future__ import annotations
 
@@ -22,11 +22,17 @@ from pathlib import Path
 
 import numpy as np
 
+from . import _removed
 from . import lattice as L
 from . import model as M
 
 
-OPTIONAL = ("chain_24_J2",)   # the open J1-J2 chain, J2 = 0.25 (the chain-shell fix); only with --only
+# Names removed in 2.0.0, refused with what to use instead (dmrg_suite/_removed.py).
+_REMOVED = {"OPTIONAL": "the optional row's name, chain_24_J2, given with --only"}
+
+
+def __getattr__(name):
+    _removed.refuse_name(__name__, name, _REMOVED)
 
 
 def specs(only=None):
