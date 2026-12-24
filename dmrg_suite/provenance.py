@@ -72,10 +72,7 @@ def installed_packages() -> tuple:
 
 
 def _pip_lock_hash():
-    try:
-        return hashlib.sha256("\n".join(installed_packages()).encode()).hexdigest()
-    except Exception:
-        return "unavailable"
+    return hashlib.sha256("\n".join(installed_packages()).encode()).hexdigest()
 
 
 def _blas():
@@ -83,8 +80,8 @@ def _blas():
         cfg = np.show_config(mode="dicts")
         b = cfg.get("Build Dependencies", {}).get("blas", {})
         return f"{b.get('name', '?')} {b.get('version', '')}".strip()
-    except Exception:
-        return "unknown"
+    except Exception as e:                                  # a result is never lost over its BLAS name
+        return f"unknown ({type(e).__name__}: {e})"
 
 
 def _spin_model_record(spec):
@@ -94,8 +91,8 @@ def _spin_model_record(spec):
     try:
         import spin_model
         ver, com = spin_model.__version__, spin_model.commit()
-    except Exception:
-        ver, com = "unavailable", "unavailable"
+    except Exception as e:
+        ver = com = f"unavailable ({type(e).__name__}: {e})"
     return {"spin_model_hash": spec.params["spin_model_hash"], "spin_model_version": ver, "spin_model_commit": com}
 
 

@@ -118,16 +118,19 @@ def from_model(m) -> M.ModelSpec:
                        name=m.name, bc=m.bc)
 
 
+def _document(path_or_doc) -> dict:
+    """The document of a model file, given as a path, JSON text or the document itself."""
+    if isinstance(path_or_doc, dict):
+        return path_or_doc
+    if str(path_or_doc).lstrip().startswith("{"):
+        return json.loads(str(path_or_doc))
+    return json.loads(Path(path_or_doc).read_text())
+
+
 def load(path_or_doc, cluster: dict | None = None) -> M.ModelSpec:
     """A ModelSpec from a file (or dict, or JSON string) in either format; ``cluster`` replaces a lattice-form
     cluster (e.g. ``{"L": [2], "bc": "infinite"}`` for iDMRG)."""
-    if isinstance(path_or_doc, dict):
-        doc = path_or_doc
-    elif str(path_or_doc).lstrip().startswith("{"):
-        doc = json.loads(str(path_or_doc))
-    else:
-        doc = json.loads(Path(path_or_doc).read_text())
-    return from_document(doc, cluster)
+    return from_document(_document(path_or_doc), cluster)
 
 
 def spin_model_hash(spec: M.ModelSpec) -> str:

@@ -44,8 +44,6 @@ dmrg_suite refuses as a whole (for example a non-Hermitian H) gets an answer wit
 """
 from __future__ import annotations
 
-import json
-from pathlib import Path
 
 from . import __version__, provenance
 from .backends import JULIA_BACKENDS, BackendNotInstalled, Unsupported, get_backend
@@ -209,13 +207,6 @@ def task_answer(eng: dict) -> dict:
     return t
 
 
-def _document(model):
-    if isinstance(model, dict):
-        return model
-    s = str(model)
-    return json.loads(s if s.lstrip().startswith("{") else Path(s).read_text())
-
-
 def answer(model, cluster: dict | None = None) -> dict:
     """The support/1 answer for ``model``: a ModelSpec, or a model file (path, document or JSON text, in either format
     ``spinmodel.load`` reads; ``cluster`` as there). A file that ``spinmodel.load`` refuses (ValueError, e.g. a
@@ -229,7 +220,7 @@ def answer(model, cluster: dict | None = None) -> dict:
             raise ValueError("cluster: give a model file, not a ModelSpec")
         spec = model
     else:
-        doc = _document(model)
+        doc = spinmodel._document(model)
         try:
             spec = spinmodel.from_document(doc, cluster)
         except ValueError as e:

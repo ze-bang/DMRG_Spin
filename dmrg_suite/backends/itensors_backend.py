@@ -131,7 +131,7 @@ class JuliaSession:
                 self.proc.stdin.write("quit\n")
                 self.proc.stdin.flush()
                 self.proc.wait(timeout=60)
-            except Exception:
+            except (OSError, ValueError, subprocess.TimeoutExpired):      # its pipe is closed, or it hangs
                 self.proc.kill()
         shutil.rmtree(self.tmp, ignore_errors=True)
 

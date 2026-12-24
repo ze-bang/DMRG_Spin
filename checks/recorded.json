@@ -1,18 +1,5 @@
 {
  "version": 1,
  "words": "2d1dba11f40e",
- "counts": {
-  "2": {
-   "dmrg_suite/tier2.py": 2,
-   "dmrg_suite/tier2_s3.py": 2,
-   "dmrg_suite/tier2_s5.py": 2
-  },
-  "7": {
-   "dmrg_suite/backends/itensors_backend.py": 1,
-   "dmrg_suite/provenance.py": 3
-  },
-  "11": {
-   "vendor/ddmrg_ft": 1
-  }
- }
+ "counts": {}
 }

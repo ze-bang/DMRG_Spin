@@ -1,0 +1,15 @@
+# Exceptions to the shared code rules (code-checks). Each has a reason and an end date; an expired or unused one fails.
+
+[[allow]]
+rule = 2
+file = "dmrg_suite/tier2*.py"
+match = "qed"
+reason = "validation programs that compare with exact diagonalization"
+until = 2027-12-31
+
+[[allow]]
+rule = 11
+file = "vendor/ddmrg_ft"
+match = "pasted copy"
+reason = "the finite-temperature engine; its own repository is archived and it is not on PyPI"
+until = 2027-12-31
