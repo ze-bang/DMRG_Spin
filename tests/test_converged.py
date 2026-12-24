@@ -7,7 +7,6 @@ stop rule (stages end early, entries skipped, the truncation analysis follows th
 changing the run, and TeNPy's refusal. ITensors rows (CPU; GPU with ``DMRG_SUITE_GPU=1``): random starts with U(1),
 the stop rule and the variance per stage, and local-solver options with chi stages.
 """
-import os
 import shutil
 
 import numpy as np
@@ -17,12 +16,7 @@ from dmrg_suite import ed, lattice as L, model as M, run, truncation
 from dmrg_suite.backends import (Schedule, Unsupported, mixer_on, stage_bounds, stage_converged)
 from dmrg_suite.model import ModelSpec, canonical_terms
 
-HAVE_JULIA = bool(os.environ.get("DMRG_SUITE_JULIA") or shutil.which("julia"))
-HAVE_GPU = os.environ.get("DMRG_SUITE_GPU") == "1"
-needs_julia = pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
-needs_gpu = pytest.mark.skipif(not (HAVE_JULIA and HAVE_GPU), reason="no GPU (set DMRG_SUITE_GPU=1 on a GPU node)")
-JULIA_DEVICES = [pytest.param("itensors", marks=[pytest.mark.julia, needs_julia]),
-                 pytest.param("itensors-gpu", marks=[pytest.mark.julia, pytest.mark.gpu, needs_gpu])]
+from conftest import JULIA_DEVICES
 
 
 def ring16():

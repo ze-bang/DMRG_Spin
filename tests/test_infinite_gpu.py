@@ -11,8 +11,6 @@ tenpy)"), so iDMRG ran on CPUs only. The rows here hold the route to TeNPy's iDM
 GPU rows (``itensors-gpu``) need ``DMRG_SUITE_GPU=1`` on a GPU node; run with ``-rs`` and check that nothing skipped.
 """
 import math
-import os
-import shutil
 
 import numpy as np
 import pytest
@@ -20,10 +18,8 @@ import pytest
 from dmrg_suite import anyons, infinite_gpu, model as M, run
 from dmrg_suite.backends import Schedule
 
-HAVE_JULIA = bool(os.environ.get("DMRG_SUITE_JULIA") or shutil.which("julia"))
-HAVE_GPU = os.environ.get("DMRG_SUITE_GPU") == "1"
-needs_julia = pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
-needs_gpu = pytest.mark.skipif(not (HAVE_JULIA and HAVE_GPU), reason="no GPU (set DMRG_SUITE_GPU=1 on a GPU node)")
+from conftest import needs_gpu, needs_julia
+
 DEVICES = [pytest.param("cpu", marks=[pytest.mark.julia, needs_julia]),
            pytest.param("gpu", marks=[pytest.mark.julia, pytest.mark.gpu, needs_gpu])]
 BETHE = 0.25 - math.log(2)          # Heisenberg chain, energy per site

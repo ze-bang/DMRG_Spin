@@ -14,8 +14,6 @@ Tier 0 (seconds); the ITensors runs need Julia (marked julia).
 
 Set DMRG_SUITE_RECORDS=<file.jsonl> to append the measured numbers to a file."""
 import json
-import os
-import shutil
 
 import numpy as np
 import pytest
@@ -26,7 +24,8 @@ from dmrg_suite import ed, evolve, run, spinmodel, thermal  # noqa: E402
 from dmrg_suite.backends import Unsupported, available_backends, chi_ramp, get_backend, ichi_ramp, neel  # noqa: E402
 from spin_model import examples  # noqa: E402
 
-HAVE_JULIA = bool(os.environ.get("DMRG_SUITE_JULIA") or shutil.which("julia"))
+from conftest import needs_julia  # noqa: E402
+
 SCH = chi_ramp(16, chi0=4, final_sweeps=2, solver_tol=1e-13)
 TOL = 1e-9          # energies, levels, gaps
 TOL_EVO = 1e-6      # time evolution, purification, correction vector
@@ -368,7 +367,7 @@ def test_one_site_unit_cell_refused_two_site_cell_runs():
 # ---- ITensors (Julia) ---------------------------------------------------------------------------------------------
 @pytest.mark.julia
 @pytest.mark.itensors
-@pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
+@needs_julia
 @pytest.mark.parametrize("name", ["dimer_field", "chain3"])
 def test_itensors_on_small_models(name, record):
     """The ITensors rows the answer claims on two and three sites: ground states equal ED, real-time TDVP equals the

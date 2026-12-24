@@ -13,8 +13,6 @@ for the GPU, ``DMRG_SUITE_GPU=1`` on a machine with an NVIDIA GPU.
 Set DMRG_SUITE_RECORDS=<file.jsonl> to append the measured numbers of the tier-1 rows to a file."""
 import json
 import math
-import os
-import shutil
 
 import numpy as np
 import pytest
@@ -23,6 +21,8 @@ sm = pytest.importorskip("spin_model")
 from dmrg_suite import ed, lattice as L, model as M, run, spinmodel  # noqa: E402
 from dmrg_suite.backends import Schedule, Unsupported, chi_ramp, get_backend, neel  # noqa: E402
 from spin_model import examples  # noqa: E402
+
+from conftest import needs_gpu, needs_julia  # noqa: E402
 
 E_BETHE = 0.25 - math.log(2)
 E_HALDANE = -1.401484038971          # White and Huse, PRB 48, 3844 (1993), +-4e-12; docs/haldane_chain.md
@@ -333,10 +333,6 @@ def test_spec_gate_on_every_example(name, record):
     assert rows and all(abs(r["dE"]) <= GATE_BAR for r in rows), rows
 
 
-HAVE_JULIA = bool(os.environ.get("DMRG_SUITE_JULIA") or shutil.which("julia"))
-HAVE_GPU = os.environ.get("DMRG_SUITE_GPU") == "1"
-needs_julia = pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
-needs_gpu = pytest.mark.skipif(not (HAVE_JULIA and HAVE_GPU), reason="no GPU (set DMRG_SUITE_GPU=1 on a GPU node)")
 ITENSORS_FULL_SOLVER = {"eigsolve_krylovdim": 10, "eigsolve_maxiter": 2}     # ITensors dmrg keywords, verbatim
 
 

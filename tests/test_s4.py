@@ -13,7 +13,6 @@ instantiated; GPU rows need ``DMRG_SUITE_GPU=1`` and an NVIDIA GPU. To make sure
 """
 import json
 import os
-import shutil
 import subprocess
 
 import numpy as np
@@ -23,10 +22,8 @@ from dmrg_suite import ed, lattice as L, model as M, provenance, run
 from dmrg_suite.backends import Unsupported, chi_ramp, get_backend
 from dmrg_suite.model import ModelSpec
 
-HAVE_JULIA = bool(os.environ.get("DMRG_SUITE_JULIA") or shutil.which("julia"))
-HAVE_GPU = os.environ.get("DMRG_SUITE_GPU") == "1"
-needs_julia = pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
-needs_gpu = pytest.mark.skipif(not (HAVE_JULIA and HAVE_GPU), reason="no GPU (set DMRG_SUITE_GPU=1 on a GPU node)")
+from conftest import needs_gpu, needs_julia
+
 pytestmark = [pytest.mark.itensors, pytest.mark.julia, needs_julia]
 DEVICES = ["itensors", pytest.param("itensors-gpu", marks=[pytest.mark.gpu, needs_gpu])]
 TOL = 1e-9

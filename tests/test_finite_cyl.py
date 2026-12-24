@@ -7,7 +7,6 @@ Tier 0 runs on TeNPy alone in seconds to a minute; the Julia rows need ``DMRG_SU
 import json
 import math
 import os
-import shutil
 import subprocess
 
 import numpy as np
@@ -16,10 +15,8 @@ import pytest
 from dmrg_suite import anyons as A, ed, finite_cyl as F, lattice as L, model as M, run
 from dmrg_suite.backends import Schedule, Unsupported, chi_ramp
 
-HAVE_JULIA = bool(os.environ.get("DMRG_SUITE_JULIA") or shutil.which("julia"))
-HAVE_GPU = os.environ.get("DMRG_SUITE_GPU") == "1"
-needs_julia = pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
-needs_gpu = pytest.mark.skipif(not (HAVE_JULIA and HAVE_GPU), reason="no GPU (set DMRG_SUITE_GPU=1 on a GPU node)")
+from conftest import needs_gpu, needs_julia
+
 JL = ["itensors", pytest.param("itensors-gpu", marks=[pytest.mark.gpu, needs_gpu])]
 LN2 = math.log(2)
 TORIC_S = np.array([[1, 1, 1, 1], [1, 1, -1, -1], [1, -1, 1, -1], [1, -1, -1, 1]]) / 2   # labels ++, +-, -+, --

@@ -23,6 +23,8 @@ import scipy.linalg
 from dmrg_suite import dynamics as D, ed, evolve as EV, exact as X, model as M, run, thermal as TH
 from dmrg_suite.backends import Schedule, Unsupported
 
+from conftest import needs_julia
+
 
 # ---- helpers ------------------------------------------------------------------------------------------------------
 def heis_field(L, J2=0.0, h=0.3, Delta=1.0, dm=0.0):
@@ -125,12 +127,9 @@ def test_tdvp_against_ed(nsite, gse, record):
     assert e < (1e-5 if nsite == 2 else 1e-4)
 
 
-HAVE_JULIA = bool(os.environ.get("DMRG_SUITE_JULIA") or __import__("shutil").which("julia"))
-
-
 @pytest.mark.tier0
 @pytest.mark.julia
-@pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
+@needs_julia
 def test_itensors_tdvp_through_the_verb(record):
     """The same verb on the ITensors backend (stage S4's real-time TDVP, CPU): J1-J2 chain with a field, L = 8,
     Neel quench to t = 1, against ED."""
@@ -158,7 +157,7 @@ def xfield_chain(L, J2, hx, hz=0.1):
 
 @pytest.mark.tier0
 @pytest.mark.julia
-@pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
+@needs_julia
 def test_itensors_kick_after_quench_against_ed(record):
     """A kick after a quench on the ITensors backend: start = the backend's DMRG ground
     state of H0, quench to H1, kicks S^z_3 and S^x_5; G_m[a, i](t) = <psi(t)| S^a_i |phi_m(t)> for a = x, y, z and

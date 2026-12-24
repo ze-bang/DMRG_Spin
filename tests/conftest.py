@@ -11,10 +11,13 @@ The same holds for the two optional packages: a test that imports a missing ``dd
 engine, ``pip install ./vendor/ddmrg_ft``) or ``spin_model`` (``pip install ".[models]"``) is skipped. A missing engine
 or optional package is the only failure turned into a skip; with everything installed nothing is skipped this way.
 
-``record`` is the one recorder of measured numbers: set DMRG_SUITE_RECORDS=<file.jsonl> to append them to a file.
+``needs_julia``, ``needs_gpu`` and ``JULIA_DEVICES`` mark the rows of the ITensors backends: they need Julia
+(DMRG_SUITE_JULIA, or ``julia`` on the PATH), the GPU rows also DMRG_SUITE_GPU=1. ``record`` is the one recorder of
+measured numbers: set DMRG_SUITE_RECORDS=<file.jsonl> to append them to a file.
 """
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -24,6 +27,13 @@ from dmrg_suite.backends import BackendNotInstalled, available_backends
 HAVE = set(available_backends())
 ENGINE_MODULES = {"tenpy": "tenpy", "pyblock2": "block2", "block2": "block2"}
 OPTIONAL_MODULES = {"ddmrg_ft": "pip install ./vendor/ddmrg_ft", "spin_model": 'pip install ".[models]"'}
+
+HAVE_JULIA = bool(os.environ.get("DMRG_SUITE_JULIA") or shutil.which("julia"))
+HAVE_GPU = os.environ.get("DMRG_SUITE_GPU") == "1"
+needs_julia = pytest.mark.skipif(not HAVE_JULIA, reason="no julia (set DMRG_SUITE_JULIA)")
+needs_gpu = pytest.mark.skipif(not (HAVE_JULIA and HAVE_GPU), reason="no GPU (set DMRG_SUITE_GPU=1 on a GPU node)")
+JULIA_DEVICES = [pytest.param("itensors", marks=[pytest.mark.julia, needs_julia]),
+                 pytest.param("itensors-gpu", marks=[pytest.mark.julia, pytest.mark.gpu, needs_gpu])]
 
 
 def _importable(name):
