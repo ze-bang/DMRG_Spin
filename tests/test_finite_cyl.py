@@ -27,28 +27,6 @@ LABELS = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
 RAW = {"eigsolve_krylovdim": 10, "eigsolve_maxiter": 2}      # field note SG run 4 (ITensors' local solver)
 
 
-@pytest.fixture
-def record():
-    path = os.environ.get("DMRG_SUITE_RECORDS")
-
-    def keys(o):
-        if isinstance(o, dict):
-            return {str(k): keys(v) for k, v in o.items()}
-        if isinstance(o, (list, tuple)):
-            return [keys(v) for v in o]
-        if isinstance(o, np.ndarray):
-            return keys(o.tolist())
-        if isinstance(o, complex):
-            return [o.real, o.imag]
-        return o
-
-    def rec(row, **kw):
-        if path:
-            with open(path, "a") as f:
-                f.write(json.dumps(keys({"row": row, **kw}), default=str) + "\n")
-    return rec
-
-
 # ---- references ---------------------------------------------------------------------------------------------------
 def exact_record(spec, bonds, twoSz=0):
     """Entanglement record of the ED ground state (spin 1/2): Schmidt values per left-block charge by SVD."""

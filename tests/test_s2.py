@@ -4,9 +4,7 @@ Heisenberg chain, the AKLT transfer-matrix spectrum, c = 1 from entanglement sca
 toric code in all four flux sectors (tier 1).
 
 Set DMRG_SUITE_RECORDS=<file.jsonl> to append the measured numbers of the tier-1 rows to a file."""
-import json
 import math
-import os
 
 import numpy as np
 import pytest
@@ -15,17 +13,6 @@ from dmrg_suite import ed, infinite as I, lattice as L, model as M, run
 from dmrg_suite.backends import Schedule, Unsupported, get_backend
 
 E_BETHE = 0.25 - math.log(2)
-
-
-@pytest.fixture
-def record():
-    path = os.environ.get("DMRG_SUITE_RECORDS")
-
-    def rec(row, **kw):
-        if path:
-            with open(path, "a") as f:
-                f.write(json.dumps({"row": row, **kw}, default=float) + "\n")
-    return rec
 
 
 def _gs(spec, schedule, symmetry="U1:Sz"):

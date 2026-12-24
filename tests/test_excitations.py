@@ -9,9 +9,7 @@ a two-leg ladder against ED of 2 x 8 and 2 x 10 rings at the same (Delta S^z, k)
 the sign convention of kx and ky against real-space correlations of a state without reflection symmetry.
 
 Set DMRG_SUITE_RECORDS=<file.jsonl> to append the measured numbers to a file."""
-import json
 import math
-import os
 
 import numpy as np
 import pytest
@@ -21,17 +19,6 @@ from dmrg_suite.backends import Schedule, Unsupported
 
 PI = math.pi
 HALDANE_GAP = 0.41047925     # spin-1 Heisenberg chain, k = pi (White & Huse 1993: 0.41050(2); later 0.41047925)
-
-
-@pytest.fixture
-def record():
-    path = os.environ.get("DMRG_SUITE_RECORDS")
-
-    def rec(row, **kw):
-        if path:
-            with open(path, "a") as f:
-                f.write(json.dumps({"row": row, **kw}, default=float) + "\n")
-    return rec
 
 
 def _gs(spec, schedule, symmetry="U1:Sz"):

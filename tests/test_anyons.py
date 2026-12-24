@@ -4,9 +4,7 @@ and S, on the square and on the kagome lattice, a flux ramp with a quantized pum
 diagonalization (tier 1).
 
 Set DMRG_SUITE_RECORDS=<file.jsonl> to append the measured numbers of the tier-1 rows to a file."""
-import json
 import math
-import os
 
 import numpy as np
 import pytest
@@ -17,17 +15,6 @@ from dmrg_suite.backends import Schedule
 LN2 = math.log(2)
 BFG_HASH_S3 = "6a256a3f7d80f78cb40977f3452d3892f6e3189117cc19a07d51a62628b5c542"
 TORIC_S = np.array([[1, 1, 1, 1], [1, 1, -1, -1], [1, -1, 1, -1], [1, -1, -1, 1]]) / 2   # labels ++, +-, -+, --
-
-
-@pytest.fixture
-def record():
-    path = os.environ.get("DMRG_SUITE_RECORDS")
-
-    def rec(row, **kw):
-        if path:
-            with open(path, "a") as f:
-                f.write(json.dumps({"row": row, **kw}, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)) + "\n")
-    return rec
 
 
 def levels(spec, k=6, states=None, twoSz=0):

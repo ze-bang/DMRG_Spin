@@ -4,7 +4,6 @@ model in pair form, SU(2) kagome cylinders on block2, the structure factor (tier
 
 Set DMRG_SUITE_RECORDS=<file.jsonl> to append the measured numbers to a file."""
 import json
-import os
 
 import numpy as np
 import pytest
@@ -13,17 +12,6 @@ from dmrg_suite import ed, lattice as L, model as M, observables as O, run, scan
 from dmrg_suite.backends import Schedule, chi_ramp, get_backend
 
 pytestmark = pytest.mark.tier0
-
-
-@pytest.fixture
-def record():
-    path = os.environ.get("DMRG_SUITE_RECORDS")
-
-    def rec(row, **kw):
-        if path:
-            with open(path, "a") as f:
-                f.write(json.dumps({"row": row, **kw}, default=float) + "\n")
-    return rec
 
 
 # ---- truncation analysis ----------------------------------------------------------------------------------------

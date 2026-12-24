@@ -29,17 +29,6 @@ E_HALDANE = -1.401484038971          # White and Huse, PRB 48, 3844 (1993), +-4e
 GATE_BAR = 1e-9                      # absolute, energy units of the model
 
 
-@pytest.fixture
-def record():
-    path = os.environ.get("DMRG_SUITE_RECORDS")
-
-    def rec(row, **kw):
-        if path:
-            with open(path, "a") as f:
-                f.write(json.dumps({"row": row, **kw}, default=str) + "\n")
-    return rec
-
-
 def _builders():
     tri = M.j_xxz(L.triangular(6, 4, "cylinder"), (1.0, 0.125), 1.0)
     return {

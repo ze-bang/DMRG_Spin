@@ -32,18 +32,6 @@ TOL = 1e-9          # energies, levels, gaps
 TOL_EVO = 1e-6      # time evolution, purification, correction vector
 
 
-@pytest.fixture
-def record():
-    path = os.environ.get("DMRG_SUITE_RECORDS")
-
-    def rec(row, **kw):
-        if path:
-            with open(path, "a") as f:
-                f.write(json.dumps({"row": row, **kw}, default=lambda x: x.tolist() if hasattr(x, "tolist")
-                                   else float(np.real(x))) + "\n")
-    return rec
-
-
 def _doc(name, N, S, terms):
     return {"format": "spin_model/1", "name": name, "energy_unit": "J", "N": N, "S": S, "terms": terms,
             "constant": 0.0}

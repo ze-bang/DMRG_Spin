@@ -24,18 +24,6 @@ from dmrg_suite import dynamics as D, ed, evolve as EV, exact as X, model as M, 
 from dmrg_suite.backends import Schedule, Unsupported
 
 
-@pytest.fixture
-def record():
-    path = os.environ.get("DMRG_SUITE_RECORDS")
-
-    def rec(row, **kw):
-        if path:
-            with open(path, "a") as f:
-                f.write(json.dumps({"row": row, **kw}, default=lambda x: x.tolist() if hasattr(x, "tolist")
-                                   else float(np.real(x))) + "\n")
-    return rec
-
-
 # ---- helpers ------------------------------------------------------------------------------------------------------
 def heis_field(L, J2=0.0, h=0.3, Delta=1.0, dm=0.0):
     """Open XXZ chain with an optional J2 (next-nearest), a uniform field h along z and a DM-like complex coupling."""

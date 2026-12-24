@@ -10,7 +10,13 @@ With both engines (physics-tenpy and block2) installed every test runs. With one
 The same holds for the two optional packages: a test that imports a missing ``ddmrg_ft`` (the correction-vector
 engine, ``pip install ./vendor/ddmrg_ft``) or ``spin_model`` (``pip install ".[models]"``) is skipped. A missing engine
 or optional package is the only failure turned into a skip; with everything installed nothing is skipped this way.
+
+``record`` is the one recorder of measured numbers: set DMRG_SUITE_RECORDS=<file.jsonl> to append them to a file.
 """
+import json
+import os
+
+import numpy as np
 import pytest
 
 from dmrg_suite.backends import BackendNotInstalled, available_backends
@@ -60,3 +66,30 @@ def pytest_runtest_makereport(item, call):
     if reason:
         rep.outcome = "skipped"
         rep.longrepr = (str(item.path), (item.location[1] or 0) + 1, f"Skipped: {reason}")
+
+
+@pytest.fixture
+def record():
+    """``record(row, **numbers)`` appends one JSON line to the file named by DMRG_SUITE_RECORDS; unset, it does nothing.
+
+    NumPy numbers and arrays are written as numbers, a complex number as [re, im]; any other type raises TypeError."""
+    path = os.environ.get("DMRG_SUITE_RECORDS")
+
+    def keys(o):
+        if isinstance(o, dict):
+            return {str(k): keys(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [keys(v) for v in o]
+        if isinstance(o, np.ndarray):
+            return keys(o.tolist())
+        if isinstance(o, np.generic):
+            return keys(o.item())
+        if isinstance(o, complex):
+            return [o.real, o.imag]
+        return o
+
+    def rec(row, **kw):
+        if path:
+            with open(path, "a") as f:
+                f.write(json.dumps(keys({"row": row, **kw})) + "\n")
+    return rec
